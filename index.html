@@ -319,13 +319,21 @@
                 z-index: 1;
                 opacity: 0;
                 background: var(--hl-bg);
+                border-radius: 0 4px 4px 0;
                 transition:
                     transform var(--slide-duration, 180ms)
                         cubic-bezier(0.16, 1, 0.3, 1),
+                    width var(--slide-duration, 180ms)
+                        cubic-bezier(0.16, 1, 0.3, 1),
                     height var(--slide-duration, 180ms)
                         cubic-bezier(0.16, 1, 0.3, 1),
+                    border-radius var(--slide-duration, 180ms) ease,
                     opacity 160ms ease;
-                will-change: transform, height, opacity;
+                will-change: transform, height, width, opacity;
+            }
+
+            .cm-step-indicator.indented {
+                border-radius: 4px;
             }
 
             .cm-step-indicator .indicator-bar {
@@ -335,6 +343,7 @@
                 bottom: 0;
                 width: 2px;
                 background: var(--hl-bar);
+                border-radius: 2px;
                 box-shadow: 0 0 6px var(--hl-bar);
             }
 
@@ -375,8 +384,22 @@
                 display: inline;
             }
 
+            #output span.out-chunk.animate-in {
+                display: inline;
+                animation: outputFade 0.18s ease-out forwards;
+            }
+
             #output .err {
                 color: var(--error);
+            }
+
+            @keyframes outputFade {
+                from {
+                    opacity: 0;
+                }
+                to {
+                    opacity: 1;
+                }
             }
 
             .console-input-line {
@@ -384,6 +407,7 @@
                 align-items: center;
                 gap: 6px;
                 vertical-align: baseline;
+                animation: outputFade 0.18s ease-out forwards;
             }
 
             .console-input {
@@ -644,12 +668,17 @@
 # ⏭ Step  — advances one line.
 # ↺ Reset — clears output, variables, and highlights.
 
-a = int(input("A: "))
-print(a)
-a = a + 1
-b = int(input("B: "))
+def calculate(x):
+    y = x * 2
+    if y > 5:
+        result = y + 10
+    else:
+        result = y - 10
+    return result
 
-print(a + b)
+num = int(input("Enter a number: "))
+ans = calculate(num)
+print(f"Final: {ans}")
 `;
 
             const RECORDER_DEFS = `
@@ -840,6 +869,7 @@ def _pystep_record(source, step_limit, inputs_json):
                 pyodide: null,
                 events: [],
                 current: -1,
+                renderedUpTo: -1,
                 playing: false,
                 playToken: 0,
                 recordedCode: null,
@@ -983,13 +1013,39 @@ def _pystep_record(source, step_limit, inputs_json):
                     }
                 }
 
-                const left = guttersRect
+                const baseLeft = guttersRect
                     ? Math.round(
                           guttersRect.right -
                               scrollerRect.left +
                               scroller.scrollLeft,
                       )
                     : 0;
+
+                const lineText = targetLine.text;
+                const indentMatch = lineText.match(/^\s*/);
+                const indentCount = indentMatch ? indentMatch[0].length : 0;
+
+                let left = baseLeft;
+                if (indentCount > 0) {
+                    const indentPos = targetLine.from + indentCount;
+                    const indentCoords = editorView.coordsAtPos(indentPos);
+                    if (indentCoords) {
+                        const charLeft = Math.round(
+                            indentCoords.left -
+                                scrollerRect.left +
+                                scroller.scrollLeft,
+                        );
+                        left = Math.max(baseLeft, charLeft - 6);
+                    } else {
+                        const charWidth =
+                            editorView.defaultCharacterWidth || 8.1;
+                        left = Math.round(baseLeft + indentCount * charWidth);
+                    }
+                    stepIndicator.classList.add("indented");
+                } else {
+                    stepIndicator.classList.remove("indented");
+                }
+
                 const currentDelay = Number(delayInput.value);
                 const duration =
                     !state.playing && !hasActiveHighlightPosition
@@ -1057,6 +1113,7 @@ def _pystep_record(source, step_limit, inputs_json):
                 state.recordedCode = null;
                 state.recordedInputsKey = null;
                 state.current = -1;
+                state.renderedUpTo = -1;
                 setStepLine(-1);
                 setStatus("Ready", "ready");
                 updateButtons();
@@ -1064,6 +1121,7 @@ def _pystep_record(source, step_limit, inputs_json):
 
             function clearOutput() {
                 outputEl.innerHTML = "";
+                state.renderedUpTo = -1;
             }
 
             function renderVariables(vars = {}) {
@@ -1154,7 +1212,8 @@ def _pystep_record(source, step_limit, inputs_json):
 
                 await ensureRecorded(true);
 
-                renderTo(stepBefore);
+                state.renderedUpTo = -1;
+                renderTo(stepBefore, false);
 
                 if (shouldResume) {
                     await sleep(Math.min(Number(delayInput.value) || 200, 200));
@@ -1162,13 +1221,22 @@ def _pystep_record(source, step_limit, inputs_json):
                 }
             }
 
-            function renderTo(targetIndex) {
+            function renderTo(targetIndex, animateNew = true) {
                 if (targetIndex < -1) targetIndex = -1;
 
-                outputEl.innerHTML = "";
+                if (
+                    targetIndex < state.renderedUpTo ||
+                    state.renderedUpTo === -1
+                ) {
+                    clearOutput();
+                }
+
+                const existingInput =
+                    document.getElementById("activeInputLine");
+                if (existingInput) existingInput.remove();
 
                 for (
-                    let i = 0;
+                    let i = state.renderedUpTo + 1;
                     i <= targetIndex && i < state.events.length;
                     i++
                 ) {
@@ -1177,11 +1245,15 @@ def _pystep_record(source, step_limit, inputs_json):
 
                     const span = document.createElement("span");
                     span.className = "out-chunk";
+                    if (animateNew && i === targetIndex) {
+                        span.className += " animate-in";
+                    }
                     if (ev.err) span.className += " err";
                     span.textContent = ev.out;
                     outputEl.appendChild(span);
                 }
 
+                state.renderedUpTo = targetIndex;
                 state.current = targetIndex;
                 outputWrap.scrollTop = outputWrap.scrollHeight;
 
@@ -1215,13 +1287,13 @@ def _pystep_record(source, step_limit, inputs_json):
 
             function advanceOne() {
                 if (state.current >= state.events.length - 1) return false;
-                renderTo(state.current + 1);
+                renderTo(state.current + 1, true);
                 return true;
             }
 
             function stepBackOne() {
                 if (state.current <= -1) return false;
-                renderTo(state.current - 1);
+                renderTo(state.current - 1, false);
                 return true;
             }
 
@@ -1342,6 +1414,7 @@ def _pystep_record(source, step_limit, inputs_json):
 
                     if (isCodeChange) {
                         state.current = -1;
+                        state.renderedUpTo = -1;
                         setStatus(`${state.events.length} steps`, "ready");
                     }
 
@@ -1356,7 +1429,7 @@ def _pystep_record(source, step_limit, inputs_json):
                     clearOutput();
 
                     const span = document.createElement("span");
-                    span.className = "out-chunk err";
+                    span.className = "out-chunk err animate-in";
                     span.textContent = String(err?.message || err);
                     outputEl.appendChild(span);
 
