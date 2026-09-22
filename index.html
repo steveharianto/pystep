@@ -1,0 +1,1280 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>PyRunner — Python step visualiser</title>
+
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+        <link
+            rel="stylesheet"
+            href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap"
+        />
+
+        <script type="importmap">
+            {
+                "imports": {
+                    "@codemirror/state": "https://esm.sh/@codemirror/state@6",
+                    "@codemirror/view": "https://esm.sh/@codemirror/view@6?external=@codemirror/state",
+                    "@codemirror/language": "https://esm.sh/@codemirror/language@6?external=@codemirror/state,@codemirror/view",
+                    "@codemirror/commands": "https://esm.sh/@codemirror/commands@6?external=@codemirror/state,@codemirror/view,@codemirror/language",
+                    "@codemirror/search": "https://esm.sh/@codemirror/search@6?external=@codemirror/state,@codemirror/view",
+                    "@codemirror/autocomplete": "https://esm.sh/@codemirror/autocomplete@6?external=@codemirror/state,@codemirror/view,@codemirror/language",
+                    "@codemirror/lint": "https://esm.sh/@codemirror/lint@6?external=@codemirror/state,@codemirror/view",
+                    "@codemirror/lang-python": "https://esm.sh/@codemirror/lang-python@6?external=@codemirror/state,@codemirror/view,@codemirror/language",
+                    "@codemirror/theme-one-dark": "https://esm.sh/@codemirror/theme-one-dark@6?external=@codemirror/state,@codemirror/view,@codemirror/language",
+                    "@lezer/common": "https://esm.sh/@lezer/common@1",
+                    "@lezer/highlight": "https://esm.sh/@lezer/highlight@1",
+                    "@lezer/lr": "https://esm.sh/@lezer/lr@1"
+                }
+            }
+        </script>
+
+        <style>
+            :root {
+                --bg: #1e1e1e;
+                --bg-toolbar: #252526;
+                --bg-output: #181818;
+                --bg-vars: #1a1a1a;
+                --border: #2d2d30;
+                --fg: #d4d4d4;
+                --fg-dim: #858585;
+                --accent: #0e639c;
+                --accent-hover: #1177bb;
+                --error: #f48771;
+                --hl-bg: rgba(78, 201, 176, 0.14);
+                --hl-bar: #4ec9b0;
+                --hl-glow: rgba(78, 201, 176, 0.4);
+                --var-key: #9cdcfe;
+                --var-val: #ce9178;
+            }
+
+            * {
+                box-sizing: border-box;
+            }
+
+            html,
+            body {
+                margin: 0;
+                padding: 0;
+                height: 100%;
+                overflow: hidden;
+            }
+
+            body {
+                font-family:
+                    ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+                font-size: 13px;
+                background: var(--bg);
+                color: var(--fg);
+                display: flex;
+                flex-direction: column;
+                height: 100vh;
+                height: 100dvh;
+                -webkit-font-smoothing: antialiased;
+            }
+
+            #toolbar {
+                display: flex;
+                align-items: center;
+                gap: 6px;
+                padding: 8px 10px;
+                background: var(--bg-toolbar);
+                border-bottom: 1px solid var(--border);
+                flex-shrink: 0;
+                flex-wrap: wrap;
+                user-select: none;
+            }
+
+            button {
+                font-family: inherit;
+                font-size: 12.5px;
+                font-weight: 500;
+                color: #fff;
+                background: var(--accent);
+                border: 0;
+                border-radius: 4px;
+                padding: 6px 12px;
+                cursor: pointer;
+                line-height: 1.2;
+                white-space: nowrap;
+                transition:
+                    background 0.15s ease,
+                    transform 0.08s ease,
+                    box-shadow 0.15s ease;
+            }
+
+            button:hover:not(:disabled) {
+                background: var(--accent-hover);
+            }
+
+            button:active:not(:disabled) {
+                transform: scale(0.96);
+            }
+
+            button:disabled {
+                background: #333;
+                color: #6a6a6a;
+                cursor: not-allowed;
+                transform: none;
+            }
+
+            button.secondary {
+                background: #3a3a3a;
+            }
+
+            button.secondary:hover:not(:disabled) {
+                background: #4a4a4a;
+            }
+
+            button#runBtn.running {
+                background: #116854;
+                box-shadow: 0 0 10px rgba(78, 201, 176, 0.25);
+            }
+
+            .spacer {
+                flex: 1 1 auto;
+            }
+
+            .delay-wrap {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                color: var(--fg-dim);
+                font-size: 12px;
+                user-select: none;
+            }
+
+            input[type="range"] {
+                -webkit-appearance: none;
+                appearance: none;
+                width: 140px;
+                height: 4px;
+                background: #3a3a3a;
+                border-radius: 2px;
+                outline: none;
+                cursor: pointer;
+            }
+
+            input[type="range"]::-webkit-slider-thumb {
+                -webkit-appearance: none;
+                appearance: none;
+                width: 13px;
+                height: 13px;
+                border-radius: 50%;
+                background: var(--accent-hover);
+                border: 0;
+                cursor: pointer;
+                transition:
+                    transform 0.12s ease,
+                    box-shadow 0.12s ease;
+            }
+
+            input[type="range"]::-webkit-slider-thumb:hover {
+                transform: scale(1.2);
+                box-shadow: 0 0 8px rgba(17, 119, 187, 0.6);
+            }
+
+            input[type="range"]::-moz-range-thumb {
+                width: 13px;
+                height: 13px;
+                border-radius: 50%;
+                background: var(--accent-hover);
+                border: 0;
+                cursor: pointer;
+                transition:
+                    transform 0.12s ease,
+                    box-shadow 0.12s ease;
+            }
+
+            input[type="range"]::-moz-range-thumb:hover {
+                transform: scale(1.2);
+                box-shadow: 0 0 8px rgba(17, 119, 187, 0.6);
+            }
+
+            #delayValue {
+                min-width: 56px;
+                font-variant-numeric: tabular-nums;
+                color: var(--fg);
+                text-align: right;
+            }
+
+            #status {
+                font-size: 11.5px;
+                color: var(--fg-dim);
+                padding: 0 4px;
+                white-space: nowrap;
+                transition: color 0.2s ease;
+            }
+
+            #status.ready {
+                color: #4ec9b0;
+            }
+            #status.busy {
+                color: #dcdcaa;
+            }
+            #status.error {
+                color: var(--error);
+            }
+
+            #main {
+                display: flex;
+                flex: 1 1 auto;
+                min-height: 0;
+            }
+
+            .pane {
+                display: flex;
+                flex-direction: column;
+                min-width: 0;
+                min-height: 0;
+            }
+
+            .pane.left {
+                flex: 1 1 50%;
+                border-right: 1px solid var(--border);
+            }
+
+            .pane.right {
+                flex: 1 1 50%;
+            }
+
+            .pane-label {
+                font-size: 10.5px;
+                letter-spacing: 0.12em;
+                text-transform: uppercase;
+                color: var(--fg-dim);
+                padding: 7px 14px 3px;
+                flex-shrink: 0;
+                user-select: none;
+            }
+
+            #editor {
+                flex: 1 1 auto;
+                min-height: 0;
+                overflow: hidden;
+                position: relative;
+            }
+
+            .cm-editor {
+                height: 100%;
+                background: var(--bg);
+                font-family: "JetBrains Mono", ui-monospace, monospace;
+                font-size: 13.5px;
+            }
+
+            .cm-editor.cm-focused {
+                outline: none;
+            }
+
+            .cm-editor .cm-scroller {
+                position: relative;
+                font-family: inherit;
+                line-height: 1.65;
+                font-feature-settings:
+                    "calt" 1,
+                    "liga" 1;
+            }
+
+            .cm-editor .cm-content {
+                padding: 8px 0;
+                position: relative;
+                z-index: 2;
+            }
+
+            .cm-editor .cm-gutters {
+                background: var(--bg);
+                border-right: 1px solid var(--border);
+                color: #5a5a5a;
+                z-index: 3;
+            }
+
+            .cm-step-indicator {
+                position: absolute;
+                top: 0;
+                left: 0;
+                pointer-events: none;
+                z-index: 1;
+                opacity: 0;
+                background: var(--hl-bg);
+                transition:
+                    transform var(--slide-duration, 180ms)
+                        cubic-bezier(0.16, 1, 0.3, 1),
+                    height var(--slide-duration, 180ms)
+                        cubic-bezier(0.16, 1, 0.3, 1),
+                    opacity 160ms ease;
+                will-change: transform, height, opacity;
+            }
+
+            .cm-step-indicator .indicator-bar {
+                position: absolute;
+                left: 0;
+                top: 0;
+                bottom: 0;
+                width: 2px;
+                background: var(--hl-bar);
+                box-shadow: 0 0 6px var(--hl-bar);
+            }
+
+            .cm-step-indicator.pulse {
+                animation: indicatorPulse 0.3s cubic-bezier(0.2, 0.9, 0.3, 1);
+            }
+
+            @keyframes indicatorPulse {
+                0% {
+                    filter: brightness(1.35);
+                }
+                100% {
+                    filter: brightness(1);
+                }
+            }
+
+            #outputWrap {
+                flex: 2 1 0;
+                min-height: 0;
+                overflow: auto;
+                background: var(--bg-output);
+                border-bottom: 1px solid var(--border);
+            }
+
+            #output {
+                padding: 8px 14px 20px;
+                font-family: inherit;
+                font-size: inherit;
+                line-height: 1.65;
+                white-space: pre-wrap;
+                overflow-wrap: break-word;
+                color: var(--fg);
+                min-height: 100%;
+            }
+
+            #output span {
+                display: inline;
+                animation: outputFade 0.14s ease-out;
+            }
+
+            #output .err {
+                color: var(--error);
+            }
+
+            @keyframes outputFade {
+                from {
+                    opacity: 0;
+                    transform: translateY(1px);
+                }
+                to {
+                    opacity: 1;
+                    transform: translateY(0);
+                }
+            }
+
+            #varsWrap {
+                flex: 1 1 0;
+                min-height: 0;
+                overflow: auto;
+                background: var(--bg-vars);
+            }
+
+            #vars {
+                padding: 6px 14px 16px;
+                font-family: inherit;
+                font-size: 13px;
+                line-height: 1.55;
+            }
+
+            #vars .empty {
+                color: var(--fg-dim);
+                font-style: italic;
+            }
+
+            .var {
+                display: flex;
+                gap: 8px;
+                padding: 2px 4px;
+                border-radius: 3px;
+                white-space: pre-wrap;
+                overflow-wrap: anywhere;
+                transition: background 0.3s ease;
+            }
+
+            .var.changed {
+                animation: varFlash 0.45s ease-out;
+            }
+
+            .var.new-var {
+                animation: varFadeIn 0.2s ease-out;
+            }
+
+            .var .k {
+                color: var(--var-key);
+                flex-shrink: 0;
+            }
+            .var .eq {
+                color: #6a6a6a;
+                flex-shrink: 0;
+            }
+            .var .v {
+                color: var(--var-val);
+            }
+
+            @keyframes varFlash {
+                0% {
+                    background: rgba(78, 201, 176, 0.25);
+                }
+                100% {
+                    background: transparent;
+                }
+            }
+
+            @keyframes varFadeIn {
+                from {
+                    opacity: 0;
+                    transform: translateY(-2px);
+                }
+                to {
+                    opacity: 1;
+                    transform: translateY(0);
+                }
+            }
+
+            #outputWrap::-webkit-scrollbar,
+            #varsWrap::-webkit-scrollbar,
+            .cm-editor .cm-scroller::-webkit-scrollbar {
+                width: 10px;
+                height: 10px;
+            }
+
+            #outputWrap::-webkit-scrollbar-track,
+            #varsWrap::-webkit-scrollbar-track,
+            .cm-editor .cm-scroller::-webkit-scrollbar-track {
+                background: transparent;
+            }
+
+            #outputWrap::-webkit-scrollbar-thumb,
+            #varsWrap::-webkit-scrollbar-thumb,
+            .cm-editor .cm-scroller::-webkit-scrollbar-thumb {
+                background: #3a3a3a;
+                border-radius: 5px;
+            }
+
+            #outputWrap::-webkit-scrollbar-thumb:hover,
+            #varsWrap::-webkit-scrollbar-thumb:hover,
+            .cm-editor .cm-scroller::-webkit-scrollbar-thumb:hover {
+                background: #4a4a4a;
+            }
+
+            @media (max-width: 760px) {
+                #main {
+                    flex-direction: column;
+                }
+                .pane.left {
+                    border-right: 0;
+                    border-bottom: 1px solid var(--border);
+                    flex: 1 1 45%;
+                }
+                .pane.right {
+                    flex: 1 1 55%;
+                }
+                input[type="range"] {
+                    width: 90px;
+                }
+                #delayValue {
+                    min-width: 46px;
+                }
+            }
+
+            #loader {
+                position: fixed;
+                inset: 0;
+                background: rgba(30, 30, 30, 0.96);
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                flex-direction: column;
+                gap: 14px;
+                z-index: 100;
+                font-size: 13px;
+                color: var(--fg-dim);
+                transition: opacity 0.35s ease;
+            }
+
+            #loader.hidden {
+                opacity: 0;
+                pointer-events: none;
+            }
+
+            #loader .error-msg {
+                color: var(--error);
+                max-width: 380px;
+                text-align: center;
+                line-height: 1.6;
+                padding: 0 20px;
+            }
+
+            .spinner {
+                width: 26px;
+                height: 26px;
+                border: 2px solid #3a3a3a;
+                border-top-color: var(--hl-bar);
+                border-radius: 50%;
+                animation: spin 0.8s linear infinite;
+            }
+
+            @keyframes spin {
+                to {
+                    transform: rotate(360deg);
+                }
+            }
+        </style>
+    </head>
+    <body>
+        <div id="toolbar">
+            <button id="runBtn" disabled>▶ Run</button>
+            <button id="stepBackBtn" class="secondary" disabled>⏮ Back</button>
+            <button id="stepBtn" class="secondary" disabled>⏭ Step</button>
+            <button id="resetBtn" class="secondary" disabled>↺ Reset</button>
+            <div class="spacer"></div>
+            <div class="delay-wrap">
+                <span>Delay</span>
+                <input
+                    type="range"
+                    id="delay"
+                    min="0"
+                    max="1500"
+                    step="25"
+                    value="300"
+                />
+                <span id="delayValue">300 ms</span>
+            </div>
+            <div id="status">Loading…</div>
+        </div>
+
+        <div id="main">
+            <div class="pane left">
+                <div class="pane-label">Code</div>
+                <div id="editor"></div>
+            </div>
+            <div class="pane right">
+                <div class="pane-label">Output</div>
+                <div id="outputWrap"><div id="output"></div></div>
+                <div class="pane-label">Variables</div>
+                <div id="varsWrap"><div id="vars"></div></div>
+            </div>
+        </div>
+
+        <div id="loader">
+            <div class="spinner"></div>
+            <div id="loaderMsg">Loading Python runtime…</div>
+        </div>
+
+        <script src="https://cdn.jsdelivr.net/pyodide/v0.26.2/full/pyodide.js"></script>
+
+        <script type="module">
+            import {
+                EditorView,
+                keymap,
+                lineNumbers,
+                highlightActiveLine,
+                highlightSpecialChars,
+                drawSelection,
+            } from "@codemirror/view";
+            import { EditorState } from "@codemirror/state";
+            import {
+                defaultKeymap,
+                history,
+                historyKeymap,
+                indentWithTab,
+            } from "@codemirror/commands";
+            import { python } from "@codemirror/lang-python";
+            import { oneDark } from "@codemirror/theme-one-dark";
+            import {
+                bracketMatching,
+                indentOnInput,
+            } from "@codemirror/language";
+
+            const PYODIDE_URL =
+                "https://cdn.jsdelivr.net/pyodide/v0.26.2/full/";
+            const STEP_LIMIT = 8000;
+            const STORAGE_KEY = "pyrunner.code.v2";
+            const DELAY_KEY = "pyrunner.delay.v2";
+
+            const DEFAULT_CODE = `# Welcome to PyRunner.
+#
+# ▶ Run   — plays the whole program (speed follows the slider).
+# ⏮ Back  — steps back one executed line.
+# ⏭ Step  — advances exactly one line.
+# ↺ Reset — clears output, variables, and the highlight.
+
+def fib(n):
+    a, b = 0, 1
+    for _ in range(n):
+        a, b = b, a + b
+    return a
+
+print("First 8 Fibonacci numbers:")
+for i in range(8):
+    print(f"  fib({i}) = {fib(i)}")
+
+print("Done.")
+`;
+
+            const RECORDER_DEFS = `
+import sys, json, traceback
+
+USER_FILE = "<user>"
+
+def _pyrunner_record(source, step_limit):
+    events = []
+    depth = 0
+    step = 0
+    current_by_depth = {}
+
+    class StepLimitExceeded(Exception):
+        pass
+
+    class Capture:
+        def __init__(self, is_err):
+            self.is_err = is_err
+        def write(self, text):
+            if not text:
+                return 0
+            cur = current_by_depth.get(depth)
+            if cur is None or cur["err"] != self.is_err:
+                new_ev = {
+                    "line": cur["line"] if cur else 0,
+                    "depth": depth,
+                    "out": "",
+                    "err": self.is_err,
+                    "locals": cur["locals"] if cur else {},
+                }
+                events.append(new_ev)
+                current_by_depth[depth] = new_ev
+                cur = new_ev
+            cur["out"] += text
+            return len(text)
+        def flush(self):
+            pass
+
+    def snapshot(locals_):
+        out = {}
+        for k, v in locals_.items():
+            if k.startswith("__"):
+                continue
+            try:
+                r = repr(v)
+                if len(r) > 160:
+                    r = r[:157] + "\\u2026"
+            except Exception:
+                r = "<unrepresentable>"
+            out[k] = r
+        return out
+
+    def global_trace(frame, event, arg):
+        nonlocal depth
+        if frame.f_code.co_filename != USER_FILE:
+            return None
+        if event == "call":
+            depth += 1
+            return local_trace
+        return None
+
+    def local_trace(frame, event, arg):
+        nonlocal depth, step
+
+        if depth in current_by_depth:
+            current_by_depth[depth]["locals"] = snapshot(frame.f_locals)
+
+        if event == "line":
+            step += 1
+            if step > step_limit:
+                raise StepLimitExceeded()
+            ev = {
+                "line": frame.f_lineno,
+                "depth": depth,
+                "out": "",
+                "err": False,
+                "locals": snapshot(frame.f_locals),
+            }
+            events.append(ev)
+            current_by_depth[depth] = ev
+        elif event == "return":
+            current_by_depth.pop(depth, None)
+            depth -= 1
+        return local_trace
+
+    old_out, old_err = sys.stdout, sys.stderr
+    sys.stdout, sys.stderr = Capture(False), Capture(True)
+
+    try:
+        try:
+            code = compile(source, USER_FILE, "exec")
+        except SyntaxError as e:
+            events.append({
+                "line": e.lineno or 0, "depth": 0,
+                "out": "", "err": True, "locals": {},
+            })
+            events.append({
+                "line": e.lineno or 0, "depth": 0,
+                "out": "SyntaxError: %s\\n" % e.msg,
+                "err": True, "locals": {},
+            })
+            return json.dumps(events)
+
+        g = {"__name__": "__main__"}
+        sys.settrace(global_trace)
+        try:
+            exec(code, g)
+        finally:
+            sys.settrace(None)
+
+    except StepLimitExceeded:
+        events.append({
+            "line": 0, "depth": 0, "out": "", "err": True, "locals": {},
+        })
+        events.append({
+            "line": 0, "depth": 0,
+            "out": "\\n[step limit reached: %d]\\n" % step_limit,
+            "err": True, "locals": {},
+        })
+    except BaseException as e:
+        tb = e.__traceback__
+        while tb and tb.tb_frame.f_code.co_filename != USER_FILE:
+            tb = tb.tb_next
+        formatted = "".join(traceback.format_exception(type(e), e, tb))
+        events.append({
+            "line": 0, "depth": 0, "out": "", "err": True, "locals": {},
+        })
+        events.append({
+            "line": 0, "depth": 0,
+            "out": formatted, "err": True, "locals": {},
+        })
+    finally:
+        sys.stdout, sys.stderr = old_out, old_err
+
+    return json.dumps(events)
+`;
+
+            const editorHost = document.getElementById("editor");
+            const outputEl = document.getElementById("output");
+            const outputWrap = document.getElementById("outputWrap");
+            const varsEl = document.getElementById("vars");
+            const runBtn = document.getElementById("runBtn");
+            const stepBackBtn = document.getElementById("stepBackBtn");
+            const stepBtn = document.getElementById("stepBtn");
+            const resetBtn = document.getElementById("resetBtn");
+            const delayInput = document.getElementById("delay");
+            const delayValue = document.getElementById("delayValue");
+            const statusEl = document.getElementById("status");
+            const loader = document.getElementById("loader");
+
+            const state = {
+                pyodide: null,
+                events: [],
+                current: -1,
+                renderedUpTo: -1,
+                playing: false,
+                playToken: 0,
+                recordedCode: null,
+                busy: false,
+            };
+
+            let previousVariables = {};
+            let hasActiveHighlightPosition = false;
+
+            const storage = {
+                loadCode: () => {
+                    try {
+                        const val = localStorage.getItem(STORAGE_KEY);
+                        return val === null ? DEFAULT_CODE : val;
+                    } catch {
+                        return DEFAULT_CODE;
+                    }
+                },
+                saveCode: (val) => {
+                    try {
+                        localStorage.setItem(STORAGE_KEY, val);
+                    } catch {}
+                },
+                loadDelay: () => {
+                    try {
+                        const val = localStorage.getItem(DELAY_KEY);
+                        return val === null ? 300 : Number(val);
+                    } catch {
+                        return 300;
+                    }
+                },
+                saveDelay: (val) => {
+                    try {
+                        localStorage.setItem(DELAY_KEY, String(val));
+                    } catch {}
+                },
+            };
+
+            const editorView = new EditorView({
+                state: EditorState.create({
+                    doc: storage.loadCode(),
+                    extensions: [
+                        lineNumbers(),
+                        highlightActiveLine(),
+                        highlightSpecialChars(),
+                        drawSelection(),
+                        history(),
+                        bracketMatching(),
+                        indentOnInput(),
+                        python(),
+                        oneDark,
+                        keymap.of([
+                            ...defaultKeymap,
+                            ...historyKeymap,
+                            indentWithTab,
+                        ]),
+                        EditorView.updateListener.of((update) => {
+                            if (update.docChanged) {
+                                storage.saveCode(update.state.doc.toString());
+                                invalidateRecording();
+                            }
+                        }),
+                    ],
+                }),
+                parent: editorHost,
+            });
+
+            const stepIndicator = document.createElement("div");
+            stepIndicator.className = "cm-step-indicator";
+            stepIndicator.innerHTML = '<div class="indicator-bar"></div>';
+            editorView.scrollDOM.insertBefore(
+                stepIndicator,
+                editorView.contentDOM,
+            );
+
+            const sleep = (ms) =>
+                new Promise((resolve) => setTimeout(resolve, ms));
+
+            function getCode() {
+                return editorView.state.doc.toString();
+            }
+
+            function setStepLine(lineNumber) {
+                if (lineNumber < 1 || lineNumber > editorView.state.doc.lines) {
+                    stepIndicator.style.opacity = "0";
+                    hasActiveHighlightPosition = false;
+                    return;
+                }
+
+                const targetLine = editorView.state.doc.line(lineNumber);
+
+                editorView.dispatch({
+                    effects: EditorView.scrollIntoView(targetLine.from, {
+                        y: "nearest",
+                    }),
+                });
+
+                const scroller = editorView.scrollDOM;
+                const scrollerRect = scroller.getBoundingClientRect();
+                const gutters = scroller.querySelector(".cm-gutters");
+                const guttersRect = gutters
+                    ? gutters.getBoundingClientRect()
+                    : null;
+
+                let lineEl = null;
+                try {
+                    const dom = editorView.domAtPos(targetLine.from);
+                    const node =
+                        dom.node.nodeType === 1
+                            ? dom.node
+                            : dom.node.parentElement;
+                    lineEl = node?.closest(".cm-line");
+                } catch {}
+
+                let top, height;
+                if (lineEl) {
+                    const lineRect = lineEl.getBoundingClientRect();
+                    top = lineRect.top - scrollerRect.top + scroller.scrollTop;
+                    height = lineRect.height;
+                } else {
+                    const coords = editorView.coordsAtPos(targetLine.from);
+                    if (coords) {
+                        top =
+                            coords.top - scrollerRect.top + scroller.scrollTop;
+                        height = coords.bottom - coords.top;
+                    } else {
+                        const block = editorView.lineBlockAt(targetLine.from);
+                        const contentTop = editorView.contentDOM.offsetTop || 8;
+                        top = block.top + contentTop;
+                        height = block.height;
+                    }
+                }
+
+                const left = guttersRect
+                    ? Math.round(
+                          guttersRect.right -
+                              scrollerRect.left +
+                              scroller.scrollLeft,
+                      )
+                    : 0;
+                const currentDelay = Number(delayInput.value);
+                const duration =
+                    !state.playing && !hasActiveHighlightPosition
+                        ? 0
+                        : currentDelay === 0
+                          ? 0
+                          : Math.min(240, Math.max(60, currentDelay * 0.65));
+
+                stepIndicator.style.setProperty(
+                    "--slide-duration",
+                    `${duration}ms`,
+                );
+                stepIndicator.style.transform = `translate3d(${left}px, ${Math.round(top)}px, 0)`;
+                stepIndicator.style.height = `${Math.round(height)}px`;
+                stepIndicator.style.width = `calc(100% - ${left}px)`;
+                stepIndicator.style.opacity = "1";
+                hasActiveHighlightPosition = true;
+
+                stepIndicator.classList.remove("pulse");
+                void stepIndicator.offsetWidth;
+                stepIndicator.classList.add("pulse");
+            }
+
+            function escapeHtml(str) {
+                return String(str)
+                    .replace(/&/g, "&amp;")
+                    .replace(/</g, "&lt;")
+                    .replace(/>/g, "&gt;");
+            }
+
+            function setStatus(text, statusClass = "") {
+                statusEl.textContent = text;
+                statusEl.className = statusClass;
+            }
+
+            function updateButtons() {
+                const ready = Boolean(state.pyodide && !state.busy);
+                const hasEvents = state.events.length > 0;
+
+                runBtn.disabled = !ready;
+                resetBtn.disabled = !ready;
+                stepBtn.disabled =
+                    !ready ||
+                    state.playing ||
+                    (hasEvents && state.current >= state.events.length - 1);
+                stepBackBtn.disabled =
+                    !ready || state.playing || state.current <= -1;
+            }
+
+            function setPlaying(isPlaying) {
+                state.playing = isPlaying;
+                runBtn.textContent = isPlaying ? "⏸ Pause" : "▶ Run";
+                runBtn.classList.toggle("running", isPlaying);
+                runBtn.classList.toggle("secondary", isPlaying);
+                updateButtons();
+            }
+
+            function invalidateRecording() {
+                if (state.recordedCode === null) return;
+                state.events = [];
+                state.recordedCode = null;
+                state.current = -1;
+                state.renderedUpTo = -1;
+                setStepLine(-1);
+                setStatus("Ready", "ready");
+                updateButtons();
+            }
+
+            function clearOutput() {
+                outputEl.innerHTML = "";
+                state.renderedUpTo = -1;
+            }
+
+            function renderVariables(vars = {}) {
+                const keys = Object.keys(vars).sort();
+                if (!keys.length) {
+                    varsEl.innerHTML =
+                        '<div class="empty">— no variables —</div>';
+                    previousVariables = {};
+                    return;
+                }
+
+                varsEl.innerHTML = keys
+                    .map((k) => {
+                        const val = vars[k];
+                        const isChanged =
+                            previousVariables[k] !== undefined &&
+                            previousVariables[k] !== val;
+                        const isNew =
+                            previousVariables[k] === undefined &&
+                            Object.keys(previousVariables).length > 0;
+                        const animationClass = isChanged
+                            ? " changed"
+                            : isNew
+                              ? " new-var"
+                              : "";
+
+                        return `
+        <div class="var${animationClass}">
+          <span class="k">${escapeHtml(k)}</span>
+          <span class="eq">=</span>
+          <span class="v">${escapeHtml(val)}</span>
+        </div>
+      `;
+                    })
+                    .join("");
+
+                previousVariables = { ...vars };
+            }
+
+            function renderTo(targetIndex) {
+                if (targetIndex < state.renderedUpTo) {
+                    clearOutput();
+                }
+
+                for (
+                    let i = state.renderedUpTo + 1;
+                    i <= targetIndex && i < state.events.length;
+                    i++
+                ) {
+                    const ev = state.events[i];
+                    if (!ev?.out) continue;
+
+                    const span = document.createElement("span");
+                    if (ev.err) span.className = "err";
+                    span.textContent = ev.out;
+                    outputEl.appendChild(span);
+                }
+
+                state.renderedUpTo = targetIndex;
+                outputWrap.scrollTo({
+                    top: outputWrap.scrollHeight,
+                    behavior: "smooth",
+                });
+
+                const currentEvent =
+                    targetIndex >= 0 ? state.events[targetIndex] : null;
+                setStepLine(
+                    currentEvent && currentEvent.line > 0
+                        ? currentEvent.line
+                        : -1,
+                );
+                renderVariables(currentEvent?.locals || {});
+
+                if (targetIndex >= 0) {
+                    setStatus(
+                        `Step ${targetIndex + 1} / ${state.events.length}`,
+                        "ready",
+                    );
+                } else if (state.events.length) {
+                    setStatus(`${state.events.length} steps`, "ready");
+                }
+
+                updateButtons();
+            }
+
+            function advanceOne() {
+                if (state.current >= state.events.length - 1) return false;
+                state.current++;
+                renderTo(state.current);
+                return true;
+            }
+
+            function stepBackOne() {
+                if (state.current <= -1) return false;
+                state.current--;
+                renderTo(state.current);
+                return true;
+            }
+
+            async function play() {
+                if (state.playing || !state.events.length) return;
+                if (state.current >= state.events.length - 1) doReset();
+
+                const token = ++state.playToken;
+                setPlaying(true);
+
+                const delay = Number(delayInput.value);
+
+                if (delay <= 0) {
+                    state.current = state.events.length - 1;
+                    clearOutput();
+                    renderTo(state.current);
+                    if (token === state.playToken) setPlaying(false);
+                    return;
+                }
+
+                while (
+                    state.playing &&
+                    token === state.playToken &&
+                    state.current < state.events.length - 1
+                ) {
+                    advanceOne();
+                    if (!state.playing || token !== state.playToken) break;
+                    await sleep(delay);
+                }
+
+                if (token === state.playToken) setPlaying(false);
+            }
+
+            function pausePlayback() {
+                state.playToken++;
+                setPlaying(false);
+            }
+
+            function doReset() {
+                state.playToken++;
+                setPlaying(false);
+                state.current = -1;
+                clearOutput();
+                setStepLine(-1);
+                previousVariables = {};
+                renderVariables({});
+                setStatus(
+                    state.events.length
+                        ? `${state.events.length} steps`
+                        : "Ready",
+                    "ready",
+                );
+                updateButtons();
+            }
+
+            async function ensureRecorded() {
+                if (!state.pyodide) return false;
+                if (state.recordedCode === getCode()) return true;
+
+                state.busy = true;
+                updateButtons();
+                setStatus("Running…", "busy");
+
+                await sleep(0);
+
+                const code = getCode();
+                try {
+                    clearOutput();
+                    state.current = -1;
+                    setStepLine(-1);
+                    previousVariables = {};
+                    renderVariables({});
+
+                    state.pyodide.globals.set("_pyrunner_src", code);
+                    state.pyodide.globals.set("_pyrunner_limit", STEP_LIMIT);
+
+                    const json = state.pyodide.runPython(
+                        "_pyrunner_record(_pyrunner_src, _pyrunner_limit)",
+                    );
+
+                    state.events = JSON.parse(json);
+                    state.recordedCode = code;
+                    state.current = -1;
+                    state.renderedUpTo = -1;
+
+                    setStatus(`${state.events.length} steps`, "ready");
+                    state.busy = false;
+                    updateButtons();
+                    return true;
+                } catch (err) {
+                    state.events = [];
+                    state.recordedCode = null;
+                    setStatus("Error", "error");
+                    clearOutput();
+
+                    const span = document.createElement("span");
+                    span.className = "err";
+                    span.textContent = String(err?.message || err);
+                    outputEl.appendChild(span);
+
+                    state.busy = false;
+                    updateButtons();
+                    return false;
+                }
+            }
+
+            runBtn.addEventListener("click", async () => {
+                if (state.busy) return;
+                if (state.playing) {
+                    pausePlayback();
+                    return;
+                }
+                if (await ensureRecorded()) play();
+            });
+
+            stepBtn.addEventListener("click", async () => {
+                if (state.busy || state.playing) return;
+                if (!(await ensureRecorded())) return;
+                if (state.current >= state.events.length - 1) return;
+                advanceOne();
+            });
+
+            stepBackBtn.addEventListener("click", async () => {
+                if (state.busy || state.playing) return;
+                if (!(await ensureRecorded())) return;
+                if (state.current <= -1) return;
+                stepBackOne();
+            });
+
+            resetBtn.addEventListener("click", () => {
+                if (!state.busy) doReset();
+            });
+
+            delayInput.addEventListener("input", () => {
+                const val = Number(delayInput.value);
+                delayValue.textContent = val === 0 ? "instant" : `${val} ms`;
+                storage.saveDelay(val);
+            });
+
+            window.addEventListener("resize", () => {
+                if (state.current >= 0 && state.events[state.current]) {
+                    setStepLine(state.events[state.current].line);
+                }
+            });
+
+            document.fonts?.ready?.then(() => {
+                if (state.current >= 0 && state.events[state.current]) {
+                    setStepLine(state.events[state.current].line);
+                }
+            });
+
+            async function init() {
+                const savedDelay = storage.loadDelay();
+                delayInput.value = savedDelay;
+                delayValue.textContent =
+                    savedDelay === 0 ? "instant" : `${savedDelay} ms`;
+                renderVariables({});
+
+                setStatus("Loading…", "");
+                updateButtons();
+
+                try {
+                    if (typeof loadPyodide !== "function") {
+                        throw new Error("Pyodide script failed to load.");
+                    }
+                    state.pyodide = await loadPyodide({
+                        indexURL: PYODIDE_URL,
+                    });
+                } catch (err) {
+                    setStatus("Offline", "error");
+                    loader.innerHTML =
+                        '<div class="error-msg">Could not load the Python runtime.<br>Check your network connection and reload the page.</div>';
+                    return;
+                }
+
+                try {
+                    state.pyodide.runPython(RECORDER_DEFS);
+                } catch (err) {
+                    setStatus("Init error", "error");
+                    loader.innerHTML =
+                        '<div class="error-msg">Failed to initialise the recorder.</div>';
+                    console.error(err);
+                    return;
+                }
+
+                setStatus("Ready", "ready");
+                updateButtons();
+
+                loader.classList.add("hidden");
+                setTimeout(() => loader.remove?.(), 400);
+
+                editorView.focus();
+            }
+
+            init();
+        </script>
+    </body>
+</html>
