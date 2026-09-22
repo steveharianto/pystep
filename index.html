@@ -3,7 +3,23 @@
     <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <title>PyRunner — Python step visualiser</title>
+        <title>PyStep — Python step visualiser</title>
+
+        <link
+            rel="icon"
+            href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%231e1e1e'/><path d='M35 25 L65 50 L35 75 Z' fill='%234ec9b0'/><rect x='68' y='25' width='8' height='50' rx='4' fill='%230e639c'/></svg>"
+        />
+        <meta
+            name="description"
+            content="A zero-setup, in-browser Python execution visualizer with time-travel variable inspection."
+        />
+        <meta property="og:title" content="PyStep — Python Step Visualiser" />
+        <meta
+            property="og:description"
+            content="Step forward, step back, and inspect live memory state in Python directly in your browser."
+        />
+        <meta property="og:type" content="website" />
+        <meta name="theme-color" content="#1e1e1e" />
 
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -284,10 +300,15 @@
             }
 
             .cm-editor .cm-gutters {
+                padding: 0;
                 background: var(--bg);
                 border-right: 1px solid var(--border);
                 color: #5a5a5a;
                 z-index: 3;
+            }
+
+            .cm-editor .cm-lineNumbers .cm-gutterElement {
+                padding: 0 8px 0 6px;
             }
 
             .cm-step-indicator {
@@ -336,6 +357,7 @@
                 overflow: auto;
                 background: var(--bg-output);
                 border-bottom: 1px solid var(--border);
+                cursor: text;
             }
 
             #output {
@@ -349,24 +371,40 @@
                 min-height: 100%;
             }
 
-            #output span {
+            #output span.out-chunk {
                 display: inline;
-                animation: outputFade 0.14s ease-out;
             }
 
             #output .err {
                 color: var(--error);
             }
 
-            @keyframes outputFade {
-                from {
-                    opacity: 0;
-                    transform: translateY(1px);
-                }
-                to {
-                    opacity: 1;
-                    transform: translateY(0);
-                }
+            .console-input-line {
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+                vertical-align: baseline;
+            }
+
+            .console-input {
+                font-family: inherit;
+                font-size: inherit;
+                line-height: 1.4;
+                background: transparent;
+                color: #4ec9b0;
+                border: 0;
+                border-bottom: 1.5px solid #4ec9b0;
+                padding: 0 2px;
+                margin: 0;
+                outline: none;
+                width: 120px;
+                min-width: 60px;
+            }
+
+            .console-hint {
+                font-size: 11px;
+                color: #6a6a6a;
+                user-select: none;
             }
 
             #varsWrap {
@@ -596,65 +634,58 @@
             const PYODIDE_URL =
                 "https://cdn.jsdelivr.net/pyodide/v0.26.2/full/";
             const STEP_LIMIT = 8000;
-            const STORAGE_KEY = "pyrunner.code.v2";
-            const DELAY_KEY = "pyrunner.delay.v2";
+            const STORAGE_KEY = "pystep.code.v1";
+            const DELAY_KEY = "pystep.delay.v1";
 
-            const DEFAULT_CODE = `# Welcome to PyRunner.
+            const DEFAULT_CODE = `# Welcome to PyStep.
 #
-# ▶ Run   — plays the whole program (speed follows the slider).
+# ▶ Run   — plays the execution forward.
 # ⏮ Back  — steps back one executed line.
-# ⏭ Step  — advances exactly one line.
-# ↺ Reset — clears output, variables, and the highlight.
+# ⏭ Step  — advances one line.
+# ↺ Reset — clears output, variables, and highlights.
 
-def fib(n):
-    a, b = 0, 1
-    for _ in range(n):
-        a, b = b, a + b
-    return a
+a = int(input("A: "))
+print(a)
+a = a + 1
+b = int(input("B: "))
 
-print("First 8 Fibonacci numbers:")
-for i in range(8):
-    print(f"  fib({i}) = {fib(i)}")
-
-print("Done.")
+print(a + b)
 `;
 
             const RECORDER_DEFS = `
-import sys, json, traceback
+import sys, json, traceback, builtins
 
 USER_FILE = "<user>"
 
-def _pyrunner_record(source, step_limit):
+class NeedInputSignal(Exception):
+    def __init__(self, prompt):
+        self.prompt = prompt
+
+def _pystep_record(source, step_limit, inputs_json):
+    user_inputs = json.loads(inputs_json)
+    input_idx = 0
     events = []
     depth = 0
     step = 0
-    current_by_depth = {}
-
-    class StepLimitExceeded(Exception):
-        pass
+    current_event = None
 
     class Capture:
         def __init__(self, is_err):
             self.is_err = is_err
+            self.buf = ""
         def write(self, text):
-            if not text:
-                return 0
-            cur = current_by_depth.get(depth)
-            if cur is None or cur["err"] != self.is_err:
-                new_ev = {
-                    "line": cur["line"] if cur else 0,
-                    "depth": depth,
-                    "out": "",
-                    "err": self.is_err,
-                    "locals": cur["locals"] if cur else {},
-                }
-                events.append(new_ev)
-                current_by_depth[depth] = new_ev
-                cur = new_ev
-            cur["out"] += text
-            return len(text)
+            if text:
+                self.buf += text
+            return len(text) if text else 0
         def flush(self):
             pass
+        def pop(self):
+            t = self.buf
+            self.buf = ""
+            return t
+
+    stdout_cap = Capture(False)
+    stderr_cap = Capture(True)
 
     def snapshot(locals_):
         out = {}
@@ -670,6 +701,26 @@ def _pyrunner_record(source, step_limit):
             out[k] = r
         return out
 
+    def custom_input(prompt_msg=""):
+        nonlocal input_idx
+        prompt_str = str(prompt_msg) if prompt_msg is not None else ""
+        if prompt_str:
+            stdout_cap.write(prompt_str)
+
+        if input_idx < len(user_inputs):
+            val = str(user_inputs[input_idx])
+            input_idx += 1
+            stdout_cap.write(val + "\\n")
+            return val
+        else:
+            raise NeedInputSignal(prompt_str)
+
+    class StdinCapture:
+        def readline(self):
+            return custom_input("")
+        def read(self, *args):
+            return self.readline()
+
     def global_trace(frame, event, arg):
         nonlocal depth
         if frame.f_code.co_filename != USER_FILE:
@@ -680,31 +731,43 @@ def _pyrunner_record(source, step_limit):
         return None
 
     def local_trace(frame, event, arg):
-        nonlocal depth, step
-
-        if depth in current_by_depth:
-            current_by_depth[depth]["locals"] = snapshot(frame.f_locals)
+        nonlocal depth, step, current_event
 
         if event == "line":
+            if current_event is not None:
+                current_event["locals"] = snapshot(frame.f_locals)
+                out_t = stdout_cap.pop()
+                err_t = stderr_cap.pop()
+                if out_t:
+                    current_event["out"] += out_t
+                if err_t:
+                    current_event["err"] = True
+                    current_event["out"] += err_t
+                events.append(current_event)
+
             step += 1
             if step > step_limit:
-                raise StepLimitExceeded()
-            ev = {
+                raise Exception("__STEP_LIMIT_EXCEEDED__")
+
+            current_event = {
                 "line": frame.f_lineno,
                 "depth": depth,
-                "out": "",
+                "out": stdout_cap.pop(),
                 "err": False,
                 "locals": snapshot(frame.f_locals),
+                "waiting_input": False
             }
-            events.append(ev)
-            current_by_depth[depth] = ev
         elif event == "return":
-            current_by_depth.pop(depth, None)
             depth -= 1
         return local_trace
 
     old_out, old_err = sys.stdout, sys.stderr
-    sys.stdout, sys.stderr = Capture(False), Capture(True)
+    old_in = sys.stdin
+    old_input = builtins.input
+
+    sys.stdout, sys.stderr = stdout_cap, stderr_cap
+    sys.stdin = StdinCapture()
+    builtins.input = custom_input
 
     try:
         try:
@@ -712,12 +775,8 @@ def _pyrunner_record(source, step_limit):
         except SyntaxError as e:
             events.append({
                 "line": e.lineno or 0, "depth": 0,
-                "out": "", "err": True, "locals": {},
-            })
-            events.append({
-                "line": e.lineno or 0, "depth": 0,
-                "out": "SyntaxError: %s\\n" % e.msg,
-                "err": True, "locals": {},
+                "out": "SyntaxError: %s\\n" % e.msg, "err": True, "locals": {},
+                "waiting_input": False
             })
             return json.dumps(events)
 
@@ -725,32 +784,41 @@ def _pyrunner_record(source, step_limit):
         sys.settrace(global_trace)
         try:
             exec(code, g)
+            if current_event is not None:
+                current_event["locals"] = snapshot(g)
+                current_event["out"] += stdout_cap.pop()
+                events.append(current_event)
+                current_event = None
         finally:
             sys.settrace(None)
 
-    except StepLimitExceeded:
-        events.append({
-            "line": 0, "depth": 0, "out": "", "err": True, "locals": {},
-        })
-        events.append({
-            "line": 0, "depth": 0,
-            "out": "\\n[step limit reached: %d]\\n" % step_limit,
-            "err": True, "locals": {},
-        })
-    except BaseException as e:
-        tb = e.__traceback__
-        while tb and tb.tb_frame.f_code.co_filename != USER_FILE:
-            tb = tb.tb_next
-        formatted = "".join(traceback.format_exception(type(e), e, tb))
-        events.append({
-            "line": 0, "depth": 0, "out": "", "err": True, "locals": {},
-        })
-        events.append({
-            "line": 0, "depth": 0,
-            "out": formatted, "err": True, "locals": {},
-        })
+    except NeedInputSignal as sig:
+        if current_event is not None:
+            current_event["out"] += stdout_cap.pop()
+            current_event["waiting_input"] = True
+            current_event["prompt"] = sig.prompt
+            events.append(current_event)
+            current_event = None
+    except Exception as e:
+        if str(e) == "__STEP_LIMIT_EXCEEDED__":
+            events.append({
+                "line": 0, "depth": 0,
+                "out": "\\n[step limit reached: %d]\\n" % step_limit,
+                "err": True, "locals": {}, "waiting_input": False
+            })
+        else:
+            tb = e.__traceback__
+            while tb and tb.tb_frame.f_code.co_filename != USER_FILE:
+                tb = tb.tb_next
+            formatted = "".join(traceback.format_exception(type(e), e, tb))
+            events.append({
+                "line": 0, "depth": 0,
+                "out": formatted, "err": True, "locals": {}, "waiting_input": False
+            })
     finally:
         sys.stdout, sys.stderr = old_out, old_err
+        sys.stdin = old_in
+        builtins.input = old_input
 
     return json.dumps(events)
 `;
@@ -772,20 +840,24 @@ def _pyrunner_record(source, step_limit):
                 pyodide: null,
                 events: [],
                 current: -1,
-                renderedUpTo: -1,
                 playing: false,
                 playToken: 0,
                 recordedCode: null,
+                recordedInputsKey: null,
+                providedInputs: [],
                 busy: false,
             };
 
             let previousVariables = {};
             let hasActiveHighlightPosition = false;
+            let wasPlayingBeforeInput = false;
 
             const storage = {
                 loadCode: () => {
                     try {
-                        const val = localStorage.getItem(STORAGE_KEY);
+                        const val =
+                            localStorage.getItem(STORAGE_KEY) ||
+                            localStorage.getItem("pyrunner.code.v2");
                         return val === null ? DEFAULT_CODE : val;
                     } catch {
                         return DEFAULT_CODE;
@@ -798,7 +870,9 @@ def _pyrunner_record(source, step_limit):
                 },
                 loadDelay: () => {
                     try {
-                        const val = localStorage.getItem(DELAY_KEY);
+                        const val =
+                            localStorage.getItem(DELAY_KEY) ||
+                            localStorage.getItem("pyrunner.delay.v2");
                         return val === null ? 300 : Number(val);
                     } catch {
                         return 300;
@@ -832,6 +906,9 @@ def _pyrunner_record(source, step_limit):
                         EditorView.updateListener.of((update) => {
                             if (update.docChanged) {
                                 storage.saveCode(update.state.doc.toString());
+                                state.providedInputs = [];
+                                state.recordedInputsKey = null;
+                                wasPlayingBeforeInput = false;
                                 invalidateRecording();
                             }
                         }),
@@ -951,12 +1028,16 @@ def _pyrunner_record(source, step_limit):
             function updateButtons() {
                 const ready = Boolean(state.pyodide && !state.busy);
                 const hasEvents = state.events.length > 0;
+                const isInputWaiting = Boolean(
+                    document.getElementById("activeConsoleInput"),
+                );
 
                 runBtn.disabled = !ready;
                 resetBtn.disabled = !ready;
                 stepBtn.disabled =
                     !ready ||
                     state.playing ||
+                    isInputWaiting ||
                     (hasEvents && state.current >= state.events.length - 1);
                 stepBackBtn.disabled =
                     !ready || state.playing || state.current <= -1;
@@ -974,8 +1055,8 @@ def _pyrunner_record(source, step_limit):
                 if (state.recordedCode === null) return;
                 state.events = [];
                 state.recordedCode = null;
+                state.recordedInputsKey = null;
                 state.current = -1;
-                state.renderedUpTo = -1;
                 setStepLine(-1);
                 setStatus("Ready", "ready");
                 updateButtons();
@@ -983,7 +1064,6 @@ def _pyrunner_record(source, step_limit):
 
             function clearOutput() {
                 outputEl.innerHTML = "";
-                state.renderedUpTo = -1;
             }
 
             function renderVariables(vars = {}) {
@@ -1023,13 +1103,72 @@ def _pyrunner_record(source, step_limit):
                 previousVariables = { ...vars };
             }
 
-            function renderTo(targetIndex) {
-                if (targetIndex < state.renderedUpTo) {
-                    clearOutput();
+            function attachTerminalInput() {
+                const existing = document.getElementById("activeInputLine");
+                if (existing) existing.remove();
+
+                const wrap = document.createElement("span");
+                wrap.id = "activeInputLine";
+                wrap.className = "console-input-line";
+
+                const input = document.createElement("input");
+                input.type = "text";
+                input.id = "activeConsoleInput";
+                input.className = "console-input";
+                input.autocomplete = "off";
+                input.spellcheck = false;
+
+                const hint = document.createElement("span");
+                hint.className = "console-hint";
+                hint.textContent = "[Enter ↵]";
+
+                wrap.appendChild(input);
+                wrap.appendChild(hint);
+                outputEl.appendChild(wrap);
+
+                input.addEventListener("input", () => {
+                    input.style.width =
+                        Math.max(60, (input.value.length + 1) * 9) + "px";
+                });
+
+                input.addEventListener("keydown", async (e) => {
+                    if (e.key === "Enter") {
+                        e.preventDefault();
+                        const val = input.value;
+                        input.disabled = true;
+                        await handleInputSubmit(val);
+                    }
+                });
+
+                input.focus();
+                outputWrap.scrollTop = outputWrap.scrollHeight;
+            }
+
+            async function handleInputSubmit(val) {
+                state.providedInputs.push(val);
+
+                const shouldResume = wasPlayingBeforeInput;
+                wasPlayingBeforeInput = false;
+
+                const stepBefore = state.current;
+
+                await ensureRecorded(true);
+
+                renderTo(stepBefore);
+
+                if (shouldResume) {
+                    await sleep(Math.min(Number(delayInput.value) || 200, 200));
+                    play();
                 }
+            }
+
+            function renderTo(targetIndex) {
+                if (targetIndex < -1) targetIndex = -1;
+
+                outputEl.innerHTML = "";
 
                 for (
-                    let i = state.renderedUpTo + 1;
+                    let i = 0;
                     i <= targetIndex && i < state.events.length;
                     i++
                 ) {
@@ -1037,16 +1176,14 @@ def _pyrunner_record(source, step_limit):
                     if (!ev?.out) continue;
 
                     const span = document.createElement("span");
-                    if (ev.err) span.className = "err";
+                    span.className = "out-chunk";
+                    if (ev.err) span.className += " err";
                     span.textContent = ev.out;
                     outputEl.appendChild(span);
                 }
 
-                state.renderedUpTo = targetIndex;
-                outputWrap.scrollTo({
-                    top: outputWrap.scrollHeight,
-                    behavior: "smooth",
-                });
+                state.current = targetIndex;
+                outputWrap.scrollTop = outputWrap.scrollHeight;
 
                 const currentEvent =
                     targetIndex >= 0 ? state.events[targetIndex] : null;
@@ -1057,13 +1194,20 @@ def _pyrunner_record(source, step_limit):
                 );
                 renderVariables(currentEvent?.locals || {});
 
-                if (targetIndex >= 0) {
+                const isWaitingInput = Boolean(currentEvent?.waiting_input);
+
+                if (isWaitingInput) {
+                    attachTerminalInput();
+                    setStatus("Waiting for input…", "busy");
+                } else if (targetIndex >= 0) {
                     setStatus(
                         `Step ${targetIndex + 1} / ${state.events.length}`,
                         "ready",
                     );
                 } else if (state.events.length) {
                     setStatus(`${state.events.length} steps`, "ready");
+                } else {
+                    setStatus("Ready", "ready");
                 }
 
                 updateButtons();
@@ -1071,15 +1215,13 @@ def _pyrunner_record(source, step_limit):
 
             function advanceOne() {
                 if (state.current >= state.events.length - 1) return false;
-                state.current++;
-                renderTo(state.current);
+                renderTo(state.current + 1);
                 return true;
             }
 
             function stepBackOne() {
                 if (state.current <= -1) return false;
-                state.current--;
-                renderTo(state.current);
+                renderTo(state.current - 1);
                 return true;
             }
 
@@ -1093,9 +1235,18 @@ def _pyrunner_record(source, step_limit):
                 const delay = Number(delayInput.value);
 
                 if (delay <= 0) {
-                    state.current = state.events.length - 1;
-                    clearOutput();
-                    renderTo(state.current);
+                    while (
+                        state.playing &&
+                        token === state.playToken &&
+                        state.current < state.events.length - 1
+                    ) {
+                        advanceOne();
+                        if (state.events[state.current]?.waiting_input) {
+                            wasPlayingBeforeInput = true;
+                            setPlaying(false);
+                            return;
+                        }
+                    }
                     if (token === state.playToken) setPlaying(false);
                     return;
                 }
@@ -1107,6 +1258,13 @@ def _pyrunner_record(source, step_limit):
                 ) {
                     advanceOne();
                     if (!state.playing || token !== state.playToken) break;
+
+                    if (state.events[state.current]?.waiting_input) {
+                        wasPlayingBeforeInput = true;
+                        setPlaying(false);
+                        return;
+                    }
+
                     await sleep(delay);
                 }
 
@@ -1121,7 +1279,10 @@ def _pyrunner_record(source, step_limit):
             function doReset() {
                 state.playToken++;
                 setPlaying(false);
+                wasPlayingBeforeInput = false;
                 state.current = -1;
+                state.providedInputs = [];
+                state.recordedInputsKey = null;
                 clearOutput();
                 setStepLine(-1);
                 previousVariables = {};
@@ -1135,9 +1296,21 @@ def _pyrunner_record(source, step_limit):
                 updateButtons();
             }
 
-            async function ensureRecorded() {
+            async function ensureRecorded(force = false) {
                 if (!state.pyodide) return false;
-                if (state.recordedCode === getCode()) return true;
+
+                const code = getCode();
+                const inputsKey = JSON.stringify(state.providedInputs);
+
+                if (
+                    !force &&
+                    state.recordedCode === code &&
+                    state.recordedInputsKey === inputsKey
+                ) {
+                    return true;
+                }
+
+                const isCodeChange = state.recordedCode !== code;
 
                 state.busy = true;
                 updateButtons();
@@ -1145,38 +1318,45 @@ def _pyrunner_record(source, step_limit):
 
                 await sleep(0);
 
-                const code = getCode();
                 try {
-                    clearOutput();
-                    state.current = -1;
-                    setStepLine(-1);
-                    previousVariables = {};
-                    renderVariables({});
+                    if (isCodeChange) {
+                        clearOutput();
+                        state.current = -1;
+                        setStepLine(-1);
+                        previousVariables = {};
+                        renderVariables({});
+                        state.providedInputs = [];
+                    }
 
-                    state.pyodide.globals.set("_pyrunner_src", code);
-                    state.pyodide.globals.set("_pyrunner_limit", STEP_LIMIT);
+                    state.pyodide.globals.set("_pystep_src", code);
+                    state.pyodide.globals.set("_pystep_limit", STEP_LIMIT);
+                    state.pyodide.globals.set("_pystep_inputs", inputsKey);
 
                     const json = state.pyodide.runPython(
-                        "_pyrunner_record(_pyrunner_src, _pyrunner_limit)",
+                        "_pystep_record(_pystep_src, _pystep_limit, _pystep_inputs)",
                     );
 
                     state.events = JSON.parse(json);
                     state.recordedCode = code;
-                    state.current = -1;
-                    state.renderedUpTo = -1;
+                    state.recordedInputsKey = inputsKey;
 
-                    setStatus(`${state.events.length} steps`, "ready");
+                    if (isCodeChange) {
+                        state.current = -1;
+                        setStatus(`${state.events.length} steps`, "ready");
+                    }
+
                     state.busy = false;
                     updateButtons();
                     return true;
                 } catch (err) {
                     state.events = [];
                     state.recordedCode = null;
+                    state.recordedInputsKey = null;
                     setStatus("Error", "error");
                     clearOutput();
 
                     const span = document.createElement("span");
-                    span.className = "err";
+                    span.className = "out-chunk err";
                     span.textContent = String(err?.message || err);
                     outputEl.appendChild(span);
 
@@ -1188,15 +1368,32 @@ def _pyrunner_record(source, step_limit):
 
             runBtn.addEventListener("click", async () => {
                 if (state.busy) return;
+
+                const activeInput =
+                    document.getElementById("activeConsoleInput");
+                if (activeInput) {
+                    activeInput.focus();
+                    return;
+                }
+
                 if (state.playing) {
                     pausePlayback();
                     return;
                 }
+
                 if (await ensureRecorded()) play();
             });
 
             stepBtn.addEventListener("click", async () => {
                 if (state.busy || state.playing) return;
+
+                const activeInput =
+                    document.getElementById("activeConsoleInput");
+                if (activeInput) {
+                    activeInput.focus();
+                    return;
+                }
+
                 if (!(await ensureRecorded())) return;
                 if (state.current >= state.events.length - 1) return;
                 advanceOne();
@@ -1217,6 +1414,12 @@ def _pyrunner_record(source, step_limit):
                 const val = Number(delayInput.value);
                 delayValue.textContent = val === 0 ? "instant" : `${val} ms`;
                 storage.saveDelay(val);
+            });
+
+            outputWrap.addEventListener("click", () => {
+                const activeInput =
+                    document.getElementById("activeConsoleInput");
+                if (activeInput) activeInput.focus();
             });
 
             window.addEventListener("resize", () => {
