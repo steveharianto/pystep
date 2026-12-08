@@ -4,17 +4,20 @@ A zero-setup, in-browser Python execution visualizer with time-travel stepping a
 
 ## Features
 
-- **Time-travel debugging** — Play forward at adjustable speed (including instant mode), step forward line-by-line, or step backward through execution history.
-- **Scope-accurate variable inspector** — View variables in the active stack frame as they are created or modified.
-- **Interactive terminal `input()`** — Pause execution when `input()` or `sys.stdin` is requested and resume seamlessly once submitted.
-- **Zero-build static architecture** — Runs entirely in the browser via [Pyodide](https://pyodide.org/) (CPython compiled to WebAssembly) and [CodeMirror 6](https://codemirror.net/) over native ES modules.
+- **Time-travel debugging**: Play forward at adjustable speed (including instant mode), step forward line by line, step backward through execution history, or drag the timeline scrubber.
+- **Scope-accurate variable inspector**: View variables in the active stack frame alongside a live call stack breadcrumb and function return values.
+- **Interactive terminal `input()`**: Pause execution when `input()` or `sys.stdin` is requested and resume seamlessly once submitted.
+- **Zero-build static architecture**: Runs entirely in the browser via [Pyodide](https://pyodide.org/) (CPython compiled to WebAssembly) and [CodeMirror 6](https://codemirror.net/) over native ES modules.
 
 ## Project Structure
 
 ```text
 pystep/
-├── index.html             # Markup, importmap, and module entry point
+├── index.html             # Markup, SEO metadata, importmap, and module entry point
+├── 404.html               # Branded 404 fallback page
 ├── styles.css             # Theme variables, layout, and animations
+├── sitemap.xml            # Sitemap for GitHub Pages indexing
+├── assets/                # Favicons and Open Graph preview image
 ├── py/
 │   └── recorder.py        # Python sys.settrace execution recorder
 ├── js/

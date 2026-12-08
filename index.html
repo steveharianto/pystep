@@ -3,32 +3,115 @@
     <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <title>PyStep — Python step visualiser</title>
+        <title>PyStep: Online Python Execution Visualizer &amp; Step Debugger</title>
 
-        <link
-            rel="icon"
-            href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%231e1e1e'/><path d='M35 25 L65 50 L35 75 Z' fill='%234ec9b0'/><rect x='68' y='25' width='8' height='50' rx='4' fill='%230e639c'/></svg>"
-        />
+        <link rel="canonical" href="https://steveharianto.github.io/pystep/" />
+        <meta name="robots" content="index, follow" />
         <meta
             name="description"
-            content="A zero-setup, in-browser Python execution visualizer with time-travel variable inspection."
+            content="Free online Python execution visualizer and step-by-step debugger. Step forward or back, scrub timelines, and inspect live variables and call stack."
         />
-        <meta property="og:title" content="PyStep — Python Step Visualiser" />
+
+        <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg" />
+        <link
+            rel="icon"
+            type="image/png"
+            sizes="48x48"
+            href="./assets/favicon-48.png"
+        />
+        <link
+            rel="apple-touch-icon"
+            sizes="180x180"
+            href="./assets/apple-touch-icon.png"
+        />
+
+        <meta property="og:site_name" content="PyStep" />
+        <meta property="og:type" content="website" />
+        <meta
+            property="og:url"
+            content="https://steveharianto.github.io/pystep/"
+        />
+        <meta
+            property="og:title"
+            content="PyStep: Online Python Execution Visualizer &amp; Step Debugger"
+        />
         <meta
             property="og:description"
-            content="Step forward, step back, and inspect live memory state in Python directly in your browser."
+            content="Free online Python execution visualizer and step-by-step debugger. Step forward or back, scrub timelines, and inspect live variables and call stack."
         />
-        <meta property="og:type" content="website" />
+        <meta
+            property="og:image"
+            content="https://steveharianto.github.io/pystep/assets/og-image.png"
+        />
+        <meta property="og:image:width" content="1200" />
+        <meta property="og:image:height" content="630" />
+        <meta
+            property="og:image:alt"
+            content="PyStep browser-based Python execution visualizer showing highlighted code, live variables, and call stack"
+        />
+
+        <meta name="twitter:card" content="summary_large_image" />
+        <meta
+            name="twitter:title"
+            content="PyStep: Online Python Execution Visualizer &amp; Step Debugger"
+        />
+        <meta
+            name="twitter:description"
+            content="Step forward, step back, scrub execution history, and inspect live Python variables and call stack directly in your browser."
+        />
+        <meta
+            name="twitter:image"
+            content="https://steveharianto.github.io/pystep/assets/og-image.png"
+        />
         <meta name="theme-color" content="#1e1e1e" />
+
+        <script type="application/ld+json">
+            {
+                "@context": "https://schema.org",
+                "@type": "WebApplication",
+                "name": "PyStep",
+                "url": "https://steveharianto.github.io/pystep/",
+                "description": "Free online Python execution visualizer and step-by-step time-travel debugger running CPython in WebAssembly.",
+                "applicationCategory": "DeveloperApplication",
+                "operatingSystem": "Any",
+                "browserRequirements": "Requires JavaScript and WebAssembly",
+                "isAccessibleForFree": true,
+                "offers": {
+                    "@type": "Offer",
+                    "price": "0",
+                    "priceCurrency": "USD"
+                },
+                "author": {
+                    "@type": "Person",
+                    "name": "Steven Harianto",
+                    "url": "https://steveharianto.github.io/"
+                },
+                "featureList": [
+                    "Step-by-step Python execution visualizer",
+                    "Time-travel backward stepping and timeline scrubber",
+                    "Scope-accurate variable and return value inspector",
+                    "Live call stack breadcrumb",
+                    "Interactive terminal stdin support"
+                ]
+            }
+        </script>
 
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
         <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
         <link rel="preconnect" href="https://esm.sh" crossorigin />
         <link
-            rel="stylesheet"
+            rel="preload"
+            as="style"
             href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap"
+            onload="this.onload=null;this.rel='stylesheet'"
         />
+        <noscript>
+            <link
+                rel="stylesheet"
+                href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap"
+            />
+        </noscript>
 
         <link rel="modulepreload" href="./js/main.js" />
         <link rel="modulepreload" href="./js/editor.js" />
@@ -52,92 +135,177 @@
         <link rel="stylesheet" href="./styles.css" />
     </head>
     <body>
-        <div id="toolbar">
-            <button
-                id="runBtn"
-                title="Run / Pause (Ctrl+Enter · Esc to pause)"
-                aria-label="Run"
-                disabled
-            >
-                <svg class="icon icon-play" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><polygon points="4.5,3 12.5,8 4.5,13" /></svg>
-                <svg class="icon icon-pause" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><line x1="5.5" y1="3.5" x2="5.5" y2="12.5" /><line x1="10.5" y1="3.5" x2="10.5" y2="12.5" /></svg>
-                <span class="btn-label-run">Run</span>
-                <span class="btn-label-pause">Pause</span>
-            </button>
-            <button
-                id="stepBackBtn"
-                class="secondary"
-                title="Step Back (Alt+←)"
-                disabled
-            >
-                <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="3.5" x2="4" y2="12.5" /><polygon points="12.5,3.5 6.5,8 12.5,12.5" /></svg>
-                <span>Back</span>
-            </button>
-            <button
-                id="stepBtn"
-                class="secondary"
-                title="Step Forward (Alt+→)"
-                disabled
-            >
-                <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="3.5,3.5 9.5,8 3.5,12.5" /><line x1="12" y1="3.5" x2="12" y2="12.5" /></svg>
-                <span>Step</span>
-            </button>
-            <button id="resetBtn" class="secondary" title="Reset" disabled>
-                <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8a4.5 4.5 0 1 0 1.3-3.2L3.2 6.4" /><polyline points="3.2,3.2 3.2,6.4 6.4,6.4" /></svg>
-                <span>Reset</span>
-            </button>
-            <div class="spacer"></div>
-            <div class="delay-wrap">
-                <label for="delay">Delay</label>
+        <div id="app">
+            <header id="toolbar">
+                <h1 class="brand">PyStep</h1>
+                <button
+                    id="runBtn"
+                    title="Run / Pause (Ctrl+Enter · Esc to pause)"
+                    aria-label="Run"
+                    disabled
+                >
+                    <svg class="icon icon-play" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><polygon points="4.5,3 12.5,8 4.5,13" /></svg>
+                    <svg class="icon icon-pause" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><line x1="5.5" y1="3.5" x2="5.5" y2="12.5" /><line x1="10.5" y1="3.5" x2="10.5" y2="12.5" /></svg>
+                    <span class="btn-label-run">Run</span>
+                    <span class="btn-label-pause">Pause</span>
+                </button>
+                <button
+                    id="stepBackBtn"
+                    class="secondary"
+                    title="Step Back (Alt+←)"
+                    disabled
+                >
+                    <svg class="icon" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="3.5" x2="4" y2="12.5" /><polygon points="12.5,3.5 6.5,8 12.5,12.5" /></svg>
+                    <span>Back</span>
+                </button>
+                <button
+                    id="stepBtn"
+                    class="secondary"
+                    title="Step Forward (Alt+→)"
+                    disabled
+                >
+                    <svg class="icon" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="3.5,3.5 9.5,8 3.5,12.5" /><line x1="12" y1="3.5" x2="12" y2="12.5" /></svg>
+                    <span>Step</span>
+                </button>
+                <button id="resetBtn" class="secondary" title="Reset" disabled>
+                    <svg class="icon" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8a4.5 4.5 0 1 0 1.3-3.2L3.2 6.4" /><polyline points="3.2,3.2 3.2,6.4 6.4,6.4" /></svg>
+                    <span>Reset</span>
+                </button>
+                <div class="spacer"></div>
+                <div class="delay-wrap">
+                    <label for="delay">Delay</label>
+                    <input
+                        type="range"
+                        id="delay"
+                        min="0"
+                        max="1500"
+                        step="25"
+                        value="300"
+                    />
+                    <span id="delayValue">300 ms</span>
+                </div>
+                <div id="status">Loading…</div>
+            </header>
+
+            <div id="timeline">
+                <label for="scrubber" class="timeline-label">Timeline</label>
                 <input
                     type="range"
-                    id="delay"
+                    id="scrubber"
                     min="0"
-                    max="1500"
-                    step="25"
-                    value="300"
+                    max="0"
+                    step="1"
+                    value="0"
+                    disabled
                 />
-                <span id="delayValue">300 ms</span>
+                <span id="scrubberValue">0 / 0</span>
             </div>
-            <div id="status">Loading…</div>
-        </div>
 
-        <div id="timeline">
-            <label for="scrubber" class="timeline-label">Timeline</label>
-            <input
-                type="range"
-                id="scrubber"
-                min="0"
-                max="0"
-                step="1"
-                value="0"
-                disabled
-            />
-            <span id="scrubberValue">0 / 0</span>
-        </div>
-
-        <div id="main">
-            <div class="pane left">
-                <div class="pane-label">Code</div>
-                <div id="editor"></div>
-            </div>
-            <div class="pane right">
-                <div class="pane-label">Output</div>
-                <div id="outputWrap"><div id="output"></div></div>
-                <div class="pane-label vars-header">
-                    <span>Variables</span>
-                    <span id="callStack" class="call-stack"></span>
+            <div
+                id="runtimeBanner"
+                class="runtime-banner"
+                role="alert"
+                hidden
+            ></div>
+            <noscript>
+                <div class="runtime-banner">
+                    PyStep requires JavaScript and WebAssembly to run Python
+                    code in your browser. Enable JavaScript to use the online
+                    Python execution visualizer and step-by-step debugger.
                 </div>
-                <div id="varsWrap"><div id="vars"></div></div>
+            </noscript>
+
+            <main id="main">
+                <section class="pane left" aria-labelledby="code-heading">
+                    <h2 id="code-heading" class="pane-label">Code</h2>
+                    <div id="editor"></div>
+                </section>
+                <div class="pane right">
+                    <section
+                        class="subpane output-pane"
+                        aria-labelledby="output-heading"
+                    >
+                        <h2 id="output-heading" class="pane-label">Output</h2>
+                        <div id="outputWrap"><div id="output"></div></div>
+                    </section>
+                    <section
+                        class="subpane vars-pane"
+                        aria-labelledby="vars-heading"
+                    >
+                        <div class="pane-label vars-header">
+                            <h2 id="vars-heading" class="pane-heading">
+                                Variables
+                            </h2>
+                            <span id="callStack" class="call-stack"></span>
+                        </div>
+                        <div id="varsWrap"><div id="vars"></div></div>
+                    </section>
+                </div>
+            </main>
+        </div>
+
+        <section id="about" class="about-section" aria-labelledby="about-heading">
+            <h2 id="about-heading">
+                Online Python Execution Visualizer &amp; Step-by-Step Debugger
+            </h2>
+            <p class="about-lead">
+                PyStep lets you trace Python code line by line, step backward
+                through execution history, and inspect live variables, return
+                values, and the active call stack directly inside your browser
+                with zero installation.
+            </p>
+            <div class="about-grid">
+                <article class="about-card">
+                    <h3>Time-Travel Debugging &amp; Timeline Scrubbing</h3>
+                    <p>
+                        Play execution forward at adjustable speed, step line by
+                        line with Alt+Right and Alt+Left, or drag the timeline
+                        scrubber to jump directly to any point in a loop or
+                        recursive call.
+                    </p>
+                </article>
+                <article class="about-card">
+                    <h3>Scope-Accurate Variables &amp; Call Stack</h3>
+                    <p>
+                        Watch local variables update per stack frame alongside a
+                        live call stack breadcrumb and function return values.
+                        Errors highlight the failing line in red with full
+                        tracebacks and separated stdout/stderr output.
+                    </p>
+                </article>
+                <article class="about-card">
+                    <h3>Private In-Browser WebAssembly Runtime</h3>
+                    <p>
+                        Powered by CPython compiled to WebAssembly via Pyodide
+                        and CodeMirror 6. Your Python code and inputs execute
+                        locally on your device without any backend server.
+                    </p>
+                </article>
             </div>
-        </div>
+        </section>
 
-        <div id="loader">
-            <div class="spinner"></div>
-            <div>Loading Python runtime…</div>
-        </div>
+        <footer id="siteFooter">
+            <span>PyStep: Zero-setup Python step debugger</span>
+            <nav aria-label="Links">
+                <a
+                    href="https://github.com/steveharianto/pystep"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    >GitHub</a
+                >
+                <a
+                    href="https://steveharianto.github.io/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    >Portfolio</a
+                >
+            </nav>
+        </footer>
 
-        <script defer src="https://cdn.jsdelivr.net/pyodide/v0.26.2/full/pyodide.js"></script>
+        <script
+            defer
+            src="https://cdn.jsdelivr.net/pyodide/v0.26.2/full/pyodide.js"
+        ></script>
         <script type="module" src="./js/main.js"></script>
     </body>
 </html>

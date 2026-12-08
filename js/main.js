@@ -19,7 +19,7 @@ const delayValue = document.getElementById("delayValue");
 const scrubber = document.getElementById("scrubber");
 const scrubberValue = document.getElementById("scrubberValue");
 const statusEl = document.getElementById("status");
-const loader = document.getElementById("loader");
+const runtimeBanner = document.getElementById("runtimeBanner");
 
 const renderer = createRenderer({
     outputEl,
@@ -164,14 +164,27 @@ document.fonts?.ready?.then(() => {
     }
 });
 
-async function init() {
-    const savedDelay = storage.loadDelay();
-    delayInput.value = savedDelay;
-    delayValue.textContent =
-        savedDelay === 0 ? "instant" : `${savedDelay} ms`;
-    renderer.resetVariables();
+function showRuntimeError(statusLabel, message) {
+    renderer.setStatus(statusLabel, "error");
+    runtimeBanner.textContent = "";
 
-    renderer.setStatus("Loading…", "");
+    const text = document.createElement("span");
+    text.textContent = message;
+
+    const retryBtn = document.createElement("button");
+    retryBtn.type = "button";
+    retryBtn.className = "secondary";
+    retryBtn.textContent = "Retry";
+    retryBtn.addEventListener("click", () => loadRuntime());
+
+    runtimeBanner.append(text, retryBtn);
+    runtimeBanner.hidden = false;
+}
+
+async function loadRuntime() {
+    runtimeBanner.hidden = true;
+    runtimeBanner.textContent = "";
+    renderer.setStatus("Loading Python…", "");
     updateButtons();
 
     const [pyodideRes, recorderRes] = await Promise.allSettled([
@@ -181,7 +194,7 @@ async function init() {
             }
             return loadPyodide({ indexURL: PYODIDE_URL });
         })(),
-        fetch("./py/recorder.py").then((res) => {
+        fetch("./py/recorder.py", { cache: "no-cache" }).then((res) => {
             if (!res.ok) {
                 throw new Error(`Failed to fetch recorder.py (${res.status})`);
             }
@@ -190,16 +203,15 @@ async function init() {
     ]);
 
     if (pyodideRes.status === "rejected") {
-        renderer.setStatus("Offline", "error");
-        loader.innerHTML =
-            '<div class="error-msg">Could not load the Python runtime.<br>Check your network connection and reload the page.</div>';
+        showRuntimeError(
+            "Offline",
+            "Could not load the Python runtime. Check your connection and retry.",
+        );
         return;
     }
 
     if (recorderRes.status === "rejected") {
-        renderer.setStatus("Init error", "error");
-        loader.innerHTML =
-            '<div class="error-msg">Failed to initialise the recorder.</div>';
+        showRuntimeError("Init error", "Failed to fetch the Python tracer.");
         console.error(recorderRes.reason);
         return;
     }
@@ -210,17 +222,26 @@ async function init() {
         const recordFn = pyodide.globals.get("_pystep_record");
         player.setRuntime(pyodide, recordFn);
     } catch (err) {
-        renderer.setStatus("Init error", "error");
-        loader.innerHTML =
-            '<div class="error-msg">Failed to initialise the recorder.</div>';
+        showRuntimeError(
+            "Init error",
+            "Failed to initialise the Python tracer.",
+        );
         console.error(err);
         return;
     }
 
-    loader.classList.add("hidden");
-    setTimeout(() => loader.remove?.(), 400);
+    if (window.scrollY === 0 && document.activeElement === document.body) {
+        editor.focus();
+    }
+}
 
-    editor.focus();
+function init() {
+    const savedDelay = storage.loadDelay();
+    delayInput.value = savedDelay;
+    delayValue.textContent =
+        savedDelay === 0 ? "instant" : `${savedDelay} ms`;
+    renderer.resetVariables();
+    loadRuntime();
 }
 
 init();

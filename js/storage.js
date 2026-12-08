@@ -3,10 +3,10 @@ export const DELAY_KEY = "pystep.delay.v1";
 
 export const DEFAULT_CODE = `# Welcome to PyStep.
 #
-# Run   — plays the execution forward.
-# Back  — steps back one executed line.
-# Step  — advances one line.
-# Reset — clears output, variables, and highlights.
+# Run   - plays the execution forward.
+# Back  - steps back one executed line.
+# Step  - advances one line.
+# Reset - clears output, variables, and highlights.
 
 def calculate(x):
     y = x * 2
