@@ -52,6 +52,9 @@ body {
 }
 
 button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     font-family: inherit;
     font-size: 12.5px;
     font-weight: 500;
@@ -67,6 +70,13 @@ button {
         background 0.15s ease,
         transform 0.08s ease,
         box-shadow 0.15s ease;
+}
+
+.icon {
+    width: 13px;
+    height: 13px;
+    flex-shrink: 0;
+    display: block;
 }
 
 button:hover:not(:disabled) {
@@ -90,6 +100,18 @@ button.secondary {
 
 button.secondary:hover:not(:disabled) {
     background: #4a4a4a;
+}
+
+button#runBtn .icon-pause,
+button#runBtn .btn-label-pause,
+button#runBtn.running .icon-play,
+button#runBtn.running .btn-label-run {
+    display: none;
+}
+
+button#runBtn.running .icon-pause,
+button#runBtn.running .btn-label-pause {
+    display: block;
 }
 
 button#runBtn.running {
@@ -402,9 +424,17 @@ input[type="range"]::-moz-range-thumb:hover {
 }
 
 .console-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
     font-size: 11px;
     color: #6a6a6a;
     user-select: none;
+}
+
+.console-hint .icon {
+    width: 11px;
+    height: 11px;
 }
 
 #varsWrap {

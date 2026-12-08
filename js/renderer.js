@@ -229,7 +229,8 @@ export function createRenderer({
 
         const hint = document.createElement("span");
         hint.className = "console-hint";
-        hint.textContent = "[Enter ↵]";
+        hint.innerHTML =
+            '[Enter <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="12.5,3.5 12.5,10 4,10" /><polyline points="6.5,7.5 4,10 6.5,12.5" /></svg>]';
 
         wrap.appendChild(input);
         wrap.appendChild(hint);

@@ -43,8 +43,8 @@ function updateButtons() {
     const { ready, playing, hasEvents, current, total, isInputWaiting } =
         player.getStatusSnapshot();
 
-    runBtn.textContent = playing ? "⏸ Pause" : "▶ Run";
     runBtn.classList.toggle("running", playing);
+    runBtn.setAttribute("aria-label", playing ? "Pause" : "Run");
     runBtn.disabled = !ready;
     resetBtn.disabled = !ready;
     stepBtn.disabled =
