@@ -2,6 +2,8 @@
 
 A zero-setup, in-browser Python execution visualizer with time-travel stepping and live variable inspection.
 
+**Live Demo:** https://steveharianto.github.io/pystep/
+
 ## Features
 
 - **Time-travel debugging**: Play forward at adjustable speed (including instant mode), step forward line by line, step backward through execution history, or drag the timeline scrubber.
