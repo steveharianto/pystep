@@ -56,6 +56,10 @@ export function createPlayer({ editor, renderer, getDelay, onStateChange }) {
         return -1;
     }
 
+    function isCurrentError() {
+        return Boolean(state.events[state.current]?.is_error);
+    }
+
     function invalidateRecording() {
         state.playToken++;
         if (state.playing) setPlaying(false);
@@ -66,6 +70,7 @@ export function createPlayer({ editor, renderer, getDelay, onStateChange }) {
         state.current = -1;
         renderer.clearOutput();
         editor.setStepLine(-1);
+        renderer.resetVariables();
         renderer.setStatus("Ready", "ready");
         notify();
     }
@@ -138,8 +143,13 @@ export function createPlayer({ editor, renderer, getDelay, onStateChange }) {
             targetIndex >= 0 ? state.events[targetIndex] : null;
         editor.setStepLine(
             currentEvent && currentEvent.line > 0 ? currentEvent.line : -1,
+            { error: Boolean(currentEvent?.is_error) },
         );
-        renderer.renderVariables(currentEvent?.locals || {});
+        renderer.renderCallStack(currentEvent?.stack || []);
+        renderer.renderVariables(
+            currentEvent?.locals || {},
+            currentEvent?.return_val,
+        );
 
         const isWaitingInput = Boolean(currentEvent?.waiting_input);
 
@@ -315,11 +325,22 @@ export function createPlayer({ editor, renderer, getDelay, onStateChange }) {
         renderTo(state.current - 1, false);
     }
 
+    function seekTo(targetIndex) {
+        if (state.busy || !state.events.length) return;
+        if (state.playing) pause();
+        const clamped = Math.max(
+            -1,
+            Math.min(state.events.length - 1, targetIndex),
+        );
+        renderTo(clamped, false);
+    }
+
     return {
         setRuntime,
         getStatusSnapshot,
         isPlaying,
         getCurrentLine,
+        isCurrentError,
         handleDocChanged,
         invalidateRecording,
         reset,
@@ -330,5 +351,6 @@ export function createPlayer({ editor, renderer, getDelay, onStateChange }) {
         runOrPause,
         stepForward,
         stepBack,
+        seekTo,
     };
 }

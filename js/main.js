@@ -9,12 +9,15 @@ const editorHost = document.getElementById("editor");
 const outputEl = document.getElementById("output");
 const outputWrap = document.getElementById("outputWrap");
 const varsEl = document.getElementById("vars");
+const callStackEl = document.getElementById("callStack");
 const runBtn = document.getElementById("runBtn");
 const stepBackBtn = document.getElementById("stepBackBtn");
 const stepBtn = document.getElementById("stepBtn");
 const resetBtn = document.getElementById("resetBtn");
 const delayInput = document.getElementById("delay");
 const delayValue = document.getElementById("delayValue");
+const scrubber = document.getElementById("scrubber");
+const scrubberValue = document.getElementById("scrubberValue");
 const statusEl = document.getElementById("status");
 const loader = document.getElementById("loader");
 
@@ -22,6 +25,7 @@ const renderer = createRenderer({
     outputEl,
     outputWrap,
     varsEl,
+    callStackEl,
     statusEl,
 });
 
@@ -47,6 +51,11 @@ function updateButtons() {
         isInputWaiting ||
         (hasEvents && current >= total - 1);
     stepBackBtn.disabled = !ready || playing || current <= -1;
+
+    scrubber.max = String(total);
+    scrubber.value = String(current + 1);
+    scrubber.disabled = !ready || !hasEvents;
+    scrubberValue.textContent = `${current + 1} / ${total}`;
 }
 
 const editor = createEditor({
@@ -56,6 +65,10 @@ const editor = createEditor({
     isPlaying: () => player?.isPlaying() ?? false,
     onDocChange: () => player?.handleDocChanged(),
     onSaveCode: (code) => storage.saveCode(code),
+    onRun: () => player?.runOrPause(),
+    onStepForward: () => player?.stepForward(),
+    onStepBack: () => player?.stepBack(),
+    onPause: () => player?.pause(),
 });
 
 player = createPlayer({
@@ -78,6 +91,39 @@ delayInput.addEventListener("input", () => {
     storage.saveDelay(val);
 });
 
+scrubber.addEventListener("input", () => {
+    player.seekTo(Number(scrubber.value) - 1);
+});
+
+window.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented) return;
+
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        player.runOrPause();
+        return;
+    }
+
+    if (e.key === "Escape") {
+        if (player.isPlaying()) {
+            e.preventDefault();
+            player.pause();
+        }
+        return;
+    }
+
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        if (e.target?.id === "activeConsoleInput") return;
+        if (e.key === "ArrowRight") {
+            e.preventDefault();
+            player.stepForward();
+        } else if (e.key === "ArrowLeft") {
+            e.preventDefault();
+            player.stepBack();
+        }
+    }
+});
+
 outputWrap.addEventListener("click", () => {
     if (window.getSelection()?.toString()) return;
     const activeInput = renderer.getActiveInput();
@@ -90,7 +136,11 @@ window.addEventListener("resize", () => {
         resizeRaf = 0;
         const line = player.getCurrentLine();
         if (line > 0) {
-            editor.setStepLine(line, { pulse: false, scroll: false });
+            editor.setStepLine(line, {
+                pulse: false,
+                scroll: false,
+                error: player.isCurrentError(),
+            });
         }
     });
 });
@@ -98,7 +148,11 @@ window.addEventListener("resize", () => {
 document.fonts?.ready?.then(() => {
     const line = player.getCurrentLine();
     if (line > 0) {
-        editor.setStepLine(line, { pulse: false, scroll: false });
+        editor.setStepLine(line, {
+            pulse: false,
+            scroll: false,
+            error: player.isCurrentError(),
+        });
     }
 });
 

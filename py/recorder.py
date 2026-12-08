@@ -4,6 +4,7 @@ import builtins
 import json
 import sys
 import traceback
+import types
 
 USER_FILE = "<user>"
 
@@ -48,26 +49,48 @@ def _pystep_record(source, step_limit, inputs_json):
     stdout_cap = Capture()
     stderr_cap = Capture()
 
+    def format_value(v):
+        if isinstance(v, types.ModuleType):
+            return f"<module {v.__name__}>"
+        if isinstance(v, types.FunctionType):
+            return f"def {v.__name__}()"
+        if isinstance(v, types.MethodType):
+            return f"method {v.__qualname__}()"
+        if isinstance(v, type):
+            return f"class {v.__name__}"
+        try:
+            r = repr(v)
+            if len(r) > 160:
+                r = r[:157] + "\u2026"
+            return r
+        except Exception:
+            return "<unrepresentable>"
+
     def snapshot(locals_):
         out = {}
         for k, v in locals_.items():
             if k.startswith("__"):
                 continue
-            try:
-                r = repr(v)
-                if len(r) > 160:
-                    r = r[:157] + "\u2026"
-            except Exception:
-                r = "<unrepresentable>"
-            out[k] = r
+            out[k] = format_value(v)
         return out
 
-    def flush_current(waiting_input=False):
+    def frame_stack(frame):
+        names = []
+        cur = frame
+        while cur:
+            if cur.f_code.co_filename == USER_FILE:
+                names.append(cur.f_code.co_name)
+            cur = cur.f_back
+        names.reverse()
+        return names
+
+    def flush_current(waiting_input=False, return_val=None):
         nonlocal current_event, current_frame
         if current_event is None:
             return
         if current_frame is not None:
             current_event["locals"] = snapshot(current_frame.f_locals)
+            current_event["stack"] = frame_stack(current_frame)
         out_t = stdout_cap.pop()
         err_t = stderr_cap.pop()
         if out_t:
@@ -76,6 +99,8 @@ def _pystep_record(source, step_limit, inputs_json):
             current_event["err"] += err_t
         if waiting_input:
             current_event["waiting_input"] = True
+        if return_val is not None:
+            current_event["return_val"] = return_val
         events.append(current_event)
         current_event = None
         current_frame = None
@@ -136,21 +161,31 @@ def _pystep_record(source, step_limit, inputs_json):
                 "out": "",
                 "err": "",
                 "locals": {},
+                "stack": [],
                 "waiting_input": False,
             }
         elif event == "exception":
             unwinding = True
         elif event == "return":
             if current_frame is frame:
-                flush_current()
+                ret_val = (
+                    format_value(arg)
+                    if (not unwinding and frame.f_code.co_name != "<module>")
+                    else None
+                )
+                flush_current(return_val=ret_val)
             elif current_event is None and events and not unwinding:
-                events.append({
+                ev = {
                     "line": frame.f_lineno,
                     "out": stdout_cap.pop(),
                     "err": stderr_cap.pop(),
                     "locals": snapshot(frame.f_locals),
+                    "stack": frame_stack(frame),
                     "waiting_input": False,
-                })
+                }
+                if frame.f_code.co_name != "<module>":
+                    ev["return_val"] = format_value(arg)
+                events.append(ev)
         return local_trace
 
     old_out, old_err = sys.stdout, sys.stderr
@@ -170,7 +205,9 @@ def _pystep_record(source, step_limit, inputs_json):
                 "out": "",
                 "err": "SyntaxError: %s\n" % e.msg,
                 "locals": {},
+                "stack": [],
                 "waiting_input": False,
+                "is_error": True,
             })
             return json.dumps(events)
 
@@ -191,7 +228,9 @@ def _pystep_record(source, step_limit, inputs_json):
             "out": "",
             "err": "\n[step limit reached: %d]\n" % step_limit,
             "locals": events[-1]["locals"] if events else {},
+            "stack": events[-1]["stack"] if events else [],
             "waiting_input": False,
+            "is_error": True,
         })
     except Exception as e:
         flush_current()
@@ -213,7 +252,9 @@ def _pystep_record(source, step_limit, inputs_json):
             "out": leftover_out,
             "err": leftover_err + formatted,
             "locals": events[-1]["locals"] if events else {},
+            "stack": events[-1]["stack"] if events else [],
             "waiting_input": False,
+            "is_error": True,
         })
     finally:
         sys.stdout, sys.stderr = old_out, old_err

@@ -136,11 +136,62 @@ class RecorderTests(unittest.TestCase):
 
     def test_event_schema_has_no_unused_fields(self):
         events = self.record(DEFAULT_SAMPLE, inputs=["5"])
+        base_keys = {"line", "out", "err", "locals", "stack", "waiting_input"}
+        optional_keys = {"return_val", "is_error"}
         for event in events:
-            self.assertEqual(
-                set(event.keys()),
-                {"line", "out", "err", "locals", "waiting_input"},
-            )
+            keys = set(event.keys())
+            self.assertTrue(base_keys.issubset(keys))
+            self.assertTrue(keys.issubset(base_keys | optional_keys))
+
+    def test_call_stack_breadcrumb_and_return_value(self):
+        events = self.record(DEFAULT_SAMPLE, inputs=["5"])
+
+        call_ev = [e for e in events if e["line"] == 10][0]
+        self.assertEqual(call_ev["stack"], ["<module>"])
+        self.assertNotIn("return_val", call_ev)
+
+        inner_ev = [e for e in events if e["line"] == 2][0]
+        self.assertEqual(inner_ev["stack"], ["<module>", "calculate"])
+
+        ret_ev = [e for e in events if e["line"] == 7][0]
+        self.assertEqual(ret_ev["stack"], ["<module>", "calculate"])
+        self.assertEqual(ret_ev.get("return_val"), "20")
+
+        print_ev = [e for e in events if e["line"] == 11][0]
+        self.assertEqual(print_ev["stack"], ["<module>"])
+        self.assertNotIn("return_val", print_ev)
+
+    def test_clean_variable_formatting(self):
+        src = (
+            "import sys\n"
+            "class Box:\n"
+            "    def show(self):\n"
+            "        pass\n"
+            "def calc():\n"
+            "    pass\n"
+            "b = Box()\n"
+            "m = b.show\n"
+        )
+        events = self.record(src)
+        locals_ = events[-1]["locals"]
+        self.assertEqual(locals_.get("sys"), "<module sys>")
+        self.assertEqual(locals_.get("Box"), "class Box")
+        self.assertEqual(locals_.get("calc"), "def calc()")
+        self.assertEqual(locals_.get("m"), "method Box.show()")
+
+    def test_is_error_flag_only_on_fatal_errors(self):
+        syn = self.record("x = (\n")
+        self.assertTrue(syn[-1].get("is_error"))
+
+        lim = self.record("while True:\n    pass\n", step_limit=10)
+        self.assertTrue(lim[-1].get("is_error"))
+
+        runtime = self.record(
+            "import sys\nsys.stderr.write('warn\\n')\n1 / 0\n"
+        )
+        warn_ev = [e for e in runtime if e["err"] == "warn\n"][0]
+        self.assertFalse(warn_ev.get("is_error", False))
+        self.assertTrue(runtime[-1].get("is_error"))
 
 
 if __name__ == "__main__":

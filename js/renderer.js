@@ -5,7 +5,13 @@ function escapeHtml(str) {
         .replace(/>/g, "&gt;");
 }
 
-export function createRenderer({ outputEl, outputWrap, varsEl, statusEl }) {
+export function createRenderer({
+    outputEl,
+    outputWrap,
+    varsEl,
+    callStackEl,
+    statusEl,
+}) {
     let previousVariables = {};
     let renderedUpTo = -1;
 
@@ -27,9 +33,23 @@ export function createRenderer({ outputEl, outputWrap, varsEl, statusEl }) {
         outputEl.appendChild(span);
     }
 
-    function renderVariables(vars = {}) {
+    function renderCallStack(stack = []) {
+        if (!callStackEl) return;
+        if (!stack.length) {
+            callStackEl.innerHTML = "";
+            return;
+        }
+        callStackEl.innerHTML = stack
+            .map((name, i) => {
+                const active = i === stack.length - 1 ? " active" : "";
+                return `<span class="stack-frame${active}">${escapeHtml(name)}</span>`;
+            })
+            .join('<span class="stack-sep">›</span>');
+    }
+
+    function renderVariables(vars = {}, returnVal = undefined) {
         const keys = Object.keys(vars).sort();
-        if (!keys.length) {
+        if (!keys.length && returnVal === undefined) {
             varsEl.innerHTML = '<div class="empty">— no variables —</div>';
             previousVariables = {};
             return;
@@ -37,35 +57,45 @@ export function createRenderer({ outputEl, outputWrap, varsEl, statusEl }) {
 
         const hadPrevVars = Object.keys(previousVariables).length > 0;
 
-        varsEl.innerHTML = keys
-            .map((k) => {
-                const val = vars[k];
-                const isChanged =
-                    previousVariables[k] !== undefined &&
-                    previousVariables[k] !== val;
-                const isNew =
-                    previousVariables[k] === undefined && hadPrevVars;
-                const animationClass = isChanged
-                    ? " changed"
-                    : isNew
-                      ? " new-var"
-                      : "";
+        const rows = keys.map((k) => {
+            const val = vars[k];
+            const isChanged =
+                previousVariables[k] !== undefined &&
+                previousVariables[k] !== val;
+            const isNew = previousVariables[k] === undefined && hadPrevVars;
+            const animationClass = isChanged
+                ? " changed"
+                : isNew
+                  ? " new-var"
+                  : "";
 
-                return `
+            return `
         <div class="var${animationClass}">
           <span class="k">${escapeHtml(k)}</span>
           <span class="eq">=</span>
           <span class="v">${escapeHtml(val)}</span>
         </div>
       `;
-            })
-            .join("");
+        });
+
+        if (returnVal !== undefined) {
+            rows.push(`
+        <div class="var return-val new-var">
+          <span class="k">return</span>
+          <span class="eq">→</span>
+          <span class="v">${escapeHtml(returnVal)}</span>
+        </div>
+      `);
+        }
+
+        varsEl.innerHTML = rows.join("");
 
         previousVariables = vars;
     }
 
     function resetVariables() {
         previousVariables = {};
+        renderCallStack([]);
         renderVariables({});
     }
 
@@ -170,6 +200,7 @@ export function createRenderer({ outputEl, outputWrap, varsEl, statusEl }) {
         setStatus,
         clearOutput,
         showFatalError,
+        renderCallStack,
         renderVariables,
         resetVariables,
         removeActiveInput,

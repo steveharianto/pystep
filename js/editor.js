@@ -6,7 +6,7 @@ import {
     highlightSpecialChars,
     drawSelection,
 } from "@codemirror/view";
-import { EditorState } from "@codemirror/state";
+import { EditorState, Prec } from "@codemirror/state";
 import {
     defaultKeymap,
     history,
@@ -24,6 +24,10 @@ export function createEditor({
     isPlaying,
     onDocChange,
     onSaveCode,
+    onRun,
+    onStepForward,
+    onStepBack,
+    onPause,
 }) {
     let hasActiveHighlightPosition = false;
     let saveCodeTimer = null;
@@ -42,6 +46,41 @@ export function createEditor({
                 indentOnInput(),
                 python(),
                 oneDark,
+                Prec.high(
+                    keymap.of([
+                        {
+                            key: "Mod-Enter",
+                            run: () => {
+                                onRun?.();
+                                return true;
+                            },
+                        },
+                        {
+                            key: "Alt-ArrowRight",
+                            run: () => {
+                                onStepForward?.();
+                                return true;
+                            },
+                        },
+                        {
+                            key: "Alt-ArrowLeft",
+                            run: () => {
+                                onStepBack?.();
+                                return true;
+                            },
+                        },
+                        {
+                            key: "Escape",
+                            run: () => {
+                                if (isPlaying()) {
+                                    onPause?.();
+                                    return true;
+                                }
+                                return false;
+                            },
+                        },
+                    ]),
+                ),
                 keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
                 EditorView.updateListener.of((update) => {
                     if (update.docChanged) {
@@ -68,12 +107,16 @@ export function createEditor({
         return editorView.state.doc.toString();
     }
 
-    function setStepLine(lineNumber, { pulse = true, scroll = true } = {}) {
+    function setStepLine(
+        lineNumber,
+        { pulse = true, scroll = true, error = false } = {},
+    ) {
         cancelAnimationFrame(stepIndicatorRaf);
         stepIndicatorRaf = 0;
 
         if (lineNumber < 1 || lineNumber > editorView.state.doc.lines) {
             stepIndicator.style.opacity = "0";
+            stepIndicator.classList.remove("error");
             hasActiveHighlightPosition = false;
             return;
         }
@@ -92,6 +135,7 @@ export function createEditor({
             stepIndicatorRaf = 0;
             if (lineNumber < 1 || lineNumber > editorView.state.doc.lines) {
                 stepIndicator.style.opacity = "0";
+                stepIndicator.classList.remove("error");
                 hasActiveHighlightPosition = false;
                 return;
             }
@@ -185,6 +229,7 @@ export function createEditor({
             stepIndicator.style.height = `${Math.round(height)}px`;
             stepIndicator.style.width = `${Math.max(0, Math.round(contentWidth - left))}px`;
             stepIndicator.style.opacity = "1";
+            stepIndicator.classList.toggle("error", Boolean(error));
             hasActiveHighlightPosition = true;
 
             stepIndicator.classList.remove("pulse");

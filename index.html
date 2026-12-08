@@ -45,10 +45,32 @@
     </head>
     <body>
         <div id="toolbar">
-            <button id="runBtn" disabled>▶ Run</button>
-            <button id="stepBackBtn" class="secondary" disabled>⏮ Back</button>
-            <button id="stepBtn" class="secondary" disabled>⏭ Step</button>
-            <button id="resetBtn" class="secondary" disabled>↺ Reset</button>
+            <button
+                id="runBtn"
+                title="Run / Pause (Ctrl+Enter · Esc to pause)"
+                disabled
+            >
+                ▶ Run
+            </button>
+            <button
+                id="stepBackBtn"
+                class="secondary"
+                title="Step Back (Alt+←)"
+                disabled
+            >
+                ⏮ Back
+            </button>
+            <button
+                id="stepBtn"
+                class="secondary"
+                title="Step Forward (Alt+→)"
+                disabled
+            >
+                ⏭ Step
+            </button>
+            <button id="resetBtn" class="secondary" title="Reset" disabled>
+                ↺ Reset
+            </button>
             <div class="spacer"></div>
             <div class="delay-wrap">
                 <label for="delay">Delay</label>
@@ -65,6 +87,20 @@
             <div id="status">Loading…</div>
         </div>
 
+        <div id="timeline">
+            <label for="scrubber" class="timeline-label">Timeline</label>
+            <input
+                type="range"
+                id="scrubber"
+                min="0"
+                max="0"
+                step="1"
+                value="0"
+                disabled
+            />
+            <span id="scrubberValue">0 / 0</span>
+        </div>
+
         <div id="main">
             <div class="pane left">
                 <div class="pane-label">Code</div>
@@ -73,7 +109,10 @@
             <div class="pane right">
                 <div class="pane-label">Output</div>
                 <div id="outputWrap"><div id="output"></div></div>
-                <div class="pane-label">Variables</div>
+                <div class="pane-label vars-header">
+                    <span>Variables</span>
+                    <span id="callStack" class="call-stack"></span>
+                </div>
                 <div id="varsWrap"><div id="vars"></div></div>
             </div>
         </div>
