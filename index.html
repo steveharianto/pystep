@@ -23,10 +23,18 @@
 
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+        <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+        <link rel="preconnect" href="https://esm.sh" crossorigin />
         <link
             rel="stylesheet"
             href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap"
         />
+
+        <link rel="modulepreload" href="./js/main.js" />
+        <link rel="modulepreload" href="./js/editor.js" />
+        <link rel="modulepreload" href="./js/player.js" />
+        <link rel="modulepreload" href="./js/renderer.js" />
+        <link rel="modulepreload" href="./js/storage.js" />
 
         <script type="importmap">
             {
@@ -122,7 +130,7 @@
             <div>Loading Python runtime…</div>
         </div>
 
-        <script src="https://cdn.jsdelivr.net/pyodide/v0.26.2/full/pyodide.js"></script>
+        <script defer src="https://cdn.jsdelivr.net/pyodide/v0.26.2/full/pyodide.js"></script>
         <script type="module" src="./js/main.js"></script>
     </body>
 </html>

@@ -314,7 +314,7 @@ input[type="range"]::-moz-range-thumb:hover {
         height var(--slide-duration, 180ms) cubic-bezier(0.16, 1, 0.3, 1),
         border-radius var(--slide-duration, 180ms) ease,
         opacity 160ms ease;
-    will-change: transform, height, width, opacity;
+    will-change: transform, opacity;
 }
 
 .cm-step-indicator.indented {
@@ -332,10 +332,6 @@ input[type="range"]::-moz-range-thumb:hover {
     box-shadow: 0 0 6px var(--hl-bar);
 }
 
-.cm-step-indicator.pulse {
-    animation: indicatorPulse 0.3s cubic-bezier(0.2, 0.9, 0.3, 1);
-}
-
 .cm-step-indicator.error {
     background: rgba(244, 135, 113, 0.16);
 }
@@ -343,15 +339,6 @@ input[type="range"]::-moz-range-thumb:hover {
 .cm-step-indicator.error .indicator-bar {
     background: var(--error);
     box-shadow: 0 0 6px var(--error);
-}
-
-@keyframes indicatorPulse {
-    0% {
-        filter: brightness(1.35);
-    }
-    100% {
-        filter: brightness(1);
-    }
 }
 
 #outputWrap {
@@ -476,10 +463,6 @@ input[type="range"]::-moz-range-thumb:hover {
     transition: background 0.3s ease;
 }
 
-.var.changed {
-    animation: varFlash 0.45s ease-out;
-}
-
 .var.new-var {
     animation: varFadeIn 0.2s ease-out;
 }
@@ -501,15 +484,6 @@ input[type="range"]::-moz-range-thumb:hover {
 .var.return-val .k {
     color: var(--hl-bar);
     font-style: italic;
-}
-
-@keyframes varFlash {
-    0% {
-        background: rgba(78, 201, 176, 0.25);
-    }
-    100% {
-        background: transparent;
-    }
 }
 
 @keyframes varFadeIn {

@@ -32,6 +32,7 @@ export function createEditor({
     let hasActiveHighlightPosition = false;
     let saveCodeTimer = null;
     let stepIndicatorRaf = 0;
+    let pulseAnim = null;
 
     const editorView = new EditorView({
         state: EditorState.create({
@@ -232,10 +233,15 @@ export function createEditor({
             stepIndicator.classList.toggle("error", Boolean(error));
             hasActiveHighlightPosition = true;
 
-            stepIndicator.classList.remove("pulse");
-            if (pulse) {
-                void stepIndicator.offsetWidth;
-                stepIndicator.classList.add("pulse");
+            if (pulse && typeof stepIndicator.animate === "function") {
+                pulseAnim?.cancel();
+                pulseAnim = stepIndicator.animate(
+                    [
+                        { filter: "brightness(1.35)" },
+                        { filter: "brightness(1)" },
+                    ],
+                    { duration: 300, easing: "cubic-bezier(0.2, 0.9, 0.3, 1)" },
+                );
             }
         });
     }

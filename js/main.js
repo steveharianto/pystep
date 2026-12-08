@@ -31,6 +31,8 @@ const renderer = createRenderer({
 
 let player = null;
 let resizeRaf = 0;
+let scrubRaf = 0;
+let pendingScrubStep = -1;
 
 function getDelay() {
     return Number(delayInput.value);
@@ -92,7 +94,13 @@ delayInput.addEventListener("input", () => {
 });
 
 scrubber.addEventListener("input", () => {
-    player.seekTo(Number(scrubber.value) - 1);
+    scrubberValue.textContent = `${scrubber.value} / ${scrubber.max}`;
+    pendingScrubStep = Number(scrubber.value) - 1;
+    if (scrubRaf) return;
+    scrubRaf = requestAnimationFrame(() => {
+        scrubRaf = 0;
+        player.seekTo(pendingScrubStep);
+    });
 });
 
 window.addEventListener("keydown", (e) => {

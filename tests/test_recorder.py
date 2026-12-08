@@ -25,9 +25,19 @@ print(f"Final: {ans}")
 
 
 class RecorderTests(unittest.TestCase):
-    def record(self, source, inputs=None, step_limit=8000):
+    def record_raw(self, source, inputs=None, step_limit=8000):
         inputs_json = json.dumps(inputs or [])
         return json.loads(_pystep_record(source, step_limit, inputs_json))
+
+    def record(self, source, inputs=None, step_limit=8000):
+        payload = self.record_raw(source, inputs=inputs, step_limit=step_limit)
+        stacks = payload["stacks"]
+        locals_pool = payload["locals"]
+        events = payload["events"]
+        for ev in events:
+            ev["locals"] = locals_pool[ev["l"]]
+            ev["stack"] = stacks[ev["s"]]
+        return events
 
     def test_pauses_on_missing_input_with_module_locals(self):
         events = self.record(DEFAULT_SAMPLE)
@@ -135,10 +145,11 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual(locals_.get("third"), "'world\\n'")
 
     def test_event_schema_has_no_unused_fields(self):
-        events = self.record(DEFAULT_SAMPLE, inputs=["5"])
-        base_keys = {"line", "out", "err", "locals", "stack", "waiting_input"}
+        payload = self.record_raw(DEFAULT_SAMPLE, inputs=["5"])
+        self.assertEqual(set(payload.keys()), {"stacks", "locals", "events"})
+        base_keys = {"line", "out", "err", "l", "s", "waiting_input"}
         optional_keys = {"return_val", "is_error"}
-        for event in events:
+        for event in payload["events"]:
             keys = set(event.keys())
             self.assertTrue(base_keys.issubset(keys))
             self.assertTrue(keys.issubset(base_keys | optional_keys))
@@ -192,6 +203,29 @@ class RecorderTests(unittest.TestCase):
         warn_ev = [e for e in runtime if e["err"] == "warn\n"][0]
         self.assertFalse(warn_ev.get("is_error", False))
         self.assertTrue(runtime[-1].get("is_error"))
+
+    def test_reprlib_truncates_large_containers_without_full_repr(self):
+        src = "arr = list(range(50000))\n"
+        events = self.record(src)
+        val = events[-1]["locals"].get("arr", "")
+        self.assertIn("...", val)
+        self.assertLessEqual(len(val), 160)
+
+    def test_pool_deduplicates_unchanged_stacks_and_locals(self):
+        src = (
+            "x = 1\n"
+            "for i in range(50):\n"
+            "    pass\n"
+        )
+        payload = self.record_raw(src)
+        self.assertEqual(len(payload["stacks"]), 2)
+        self.assertLess(len(payload["locals"]), len(payload["events"]))
+
+    def test_capture_handles_many_writes_in_one_step(self):
+        src = "for _ in range(200): print('x', end='')\n"
+        events = self.record(src)
+        total_out = "".join(e["out"] for e in events)
+        self.assertEqual(total_out, "x" * 200)
 
 
 if __name__ == "__main__":

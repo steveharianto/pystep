@@ -2,11 +2,25 @@
 
 import builtins
 import json
+import reprlib
 import sys
 import traceback
 import types
 
 USER_FILE = "<user>"
+
+_REPR = reprlib.Repr()
+_REPR.maxlevel = 4
+_REPR.maxtuple = 8
+_REPR.maxlist = 8
+_REPR.maxarray = 8
+_REPR.maxdict = 6
+_REPR.maxset = 8
+_REPR.maxfrozenset = 8
+_REPR.maxdeque = 8
+_REPR.maxstring = 160
+_REPR.maxlong = 60
+_REPR.maxother = 160
 
 
 class NeedInputSignal(BaseException):
@@ -31,23 +45,52 @@ def _pystep_record(source, step_limit, inputs_json):
 
     class Capture:
         def __init__(self):
-            self.buf = ""
+            self.chunks = []
 
         def write(self, text):
             if text:
-                self.buf += text
+                self.chunks.append(text)
             return len(text) if text else 0
 
         def flush(self):
             pass
 
         def pop(self):
-            t = self.buf
-            self.buf = ""
+            if not self.chunks:
+                return ""
+            t = "".join(self.chunks)
+            self.chunks.clear()
             return t
 
     stdout_cap = Capture()
     stderr_cap = Capture()
+
+    call_stack_frames = []
+    call_stack_names = []
+    stacks_pool = []
+    stacks_map = {}
+    locals_pool = []
+    locals_map = {}
+
+    def intern_stack(names_tuple):
+        idx = stacks_map.get(names_tuple)
+        if idx is None:
+            idx = len(stacks_pool)
+            stacks_map[names_tuple] = idx
+            stacks_pool.append(list(names_tuple))
+        return idx
+
+    def intern_locals(snap_dict):
+        key = tuple(snap_dict.items())
+        idx = locals_map.get(key)
+        if idx is None:
+            idx = len(locals_pool)
+            locals_map[key] = idx
+            locals_pool.append(snap_dict)
+        return idx
+
+    empty_stack_idx = intern_stack(())
+    empty_locals_idx = intern_locals({})
 
     def format_value(v):
         if isinstance(v, types.ModuleType):
@@ -59,7 +102,7 @@ def _pystep_record(source, step_limit, inputs_json):
         if isinstance(v, type):
             return f"class {v.__name__}"
         try:
-            r = repr(v)
+            r = _REPR.repr(v)
             if len(r) > 160:
                 r = r[:157] + "\u2026"
             return r
@@ -74,23 +117,12 @@ def _pystep_record(source, step_limit, inputs_json):
             out[k] = format_value(v)
         return out
 
-    def frame_stack(frame):
-        names = []
-        cur = frame
-        while cur:
-            if cur.f_code.co_filename == USER_FILE:
-                names.append(cur.f_code.co_name)
-            cur = cur.f_back
-        names.reverse()
-        return names
-
     def flush_current(waiting_input=False, return_val=None):
         nonlocal current_event, current_frame
         if current_event is None:
             return
         if current_frame is not None:
-            current_event["locals"] = snapshot(current_frame.f_locals)
-            current_event["stack"] = frame_stack(current_frame)
+            current_event["l"] = intern_locals(snapshot(current_frame.f_locals))
         out_t = stdout_cap.pop()
         err_t = stderr_cap.pop()
         if out_t:
@@ -139,6 +171,8 @@ def _pystep_record(source, step_limit, inputs_json):
         if frame.f_code.co_filename != USER_FILE:
             return None
         if event == "call":
+            call_stack_frames.append(frame)
+            call_stack_names.append(frame.f_code.co_name)
             return local_trace
         return None
 
@@ -160,8 +194,8 @@ def _pystep_record(source, step_limit, inputs_json):
                 "line": frame.f_lineno,
                 "out": "",
                 "err": "",
-                "locals": {},
-                "stack": [],
+                "l": empty_locals_idx,
+                "s": intern_stack(tuple(call_stack_names)),
                 "waiting_input": False,
             }
         elif event == "exception":
@@ -179,13 +213,16 @@ def _pystep_record(source, step_limit, inputs_json):
                     "line": frame.f_lineno,
                     "out": stdout_cap.pop(),
                     "err": stderr_cap.pop(),
-                    "locals": snapshot(frame.f_locals),
-                    "stack": frame_stack(frame),
+                    "l": intern_locals(snapshot(frame.f_locals)),
+                    "s": intern_stack(tuple(call_stack_names)),
                     "waiting_input": False,
                 }
                 if frame.f_code.co_name != "<module>":
                     ev["return_val"] = format_value(arg)
                 events.append(ev)
+            if call_stack_frames and call_stack_frames[-1] is frame:
+                call_stack_frames.pop()
+                call_stack_names.pop()
         return local_trace
 
     old_out, old_err = sys.stdout, sys.stderr
@@ -204,12 +241,16 @@ def _pystep_record(source, step_limit, inputs_json):
                 "line": e.lineno or 0,
                 "out": "",
                 "err": "SyntaxError: %s\n" % e.msg,
-                "locals": {},
-                "stack": [],
+                "l": empty_locals_idx,
+                "s": empty_stack_idx,
                 "waiting_input": False,
                 "is_error": True,
             })
-            return json.dumps(events)
+            return json.dumps({
+                "stacks": stacks_pool,
+                "locals": locals_pool,
+                "events": events,
+            })
 
         g = {"__name__": "__main__"}
         sys.settrace(global_trace)
@@ -227,8 +268,8 @@ def _pystep_record(source, step_limit, inputs_json):
             "line": 0,
             "out": "",
             "err": "\n[step limit reached: %d]\n" % step_limit,
-            "locals": events[-1]["locals"] if events else {},
-            "stack": events[-1]["stack"] if events else [],
+            "l": events[-1]["l"] if events else empty_locals_idx,
+            "s": events[-1]["s"] if events else empty_stack_idx,
             "waiting_input": False,
             "is_error": True,
         })
@@ -251,8 +292,8 @@ def _pystep_record(source, step_limit, inputs_json):
             "line": err_line,
             "out": leftover_out,
             "err": leftover_err + formatted,
-            "locals": events[-1]["locals"] if events else {},
-            "stack": events[-1]["stack"] if events else [],
+            "l": events[-1]["l"] if events else empty_locals_idx,
+            "s": events[-1]["s"] if events else empty_stack_idx,
             "waiting_input": False,
             "is_error": True,
         })
@@ -261,4 +302,8 @@ def _pystep_record(source, step_limit, inputs_json):
         sys.stdin = old_in
         builtins.input = old_input
 
-    return json.dumps(events)
+    return json.dumps({
+        "stacks": stacks_pool,
+        "locals": locals_pool,
+        "events": events,
+    })

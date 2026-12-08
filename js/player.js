@@ -203,8 +203,13 @@ export function createPlayer({ editor, renderer, getDelay, onStateChange }) {
             }
 
             const json = state.recordFn(code, STEP_LIMIT, inputsKey);
+            const { stacks, locals, events } = JSON.parse(json);
+            for (const ev of events) {
+                ev.locals = locals[ev.l] ?? {};
+                ev.stack = stacks[ev.s] ?? [];
+            }
 
-            state.events = JSON.parse(json);
+            state.events = events;
             state.recordedCode = code;
             state.recordedInputsKey = inputsKey;
 

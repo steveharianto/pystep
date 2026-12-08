@@ -1,8 +1,21 @@
-function escapeHtml(str) {
-    return String(str)
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;");
+function createVarRow(name, val, isNew) {
+    const row = document.createElement("div");
+    row.className = isNew ? "var new-var" : "var";
+
+    const keyEl = document.createElement("span");
+    keyEl.className = "k";
+    keyEl.textContent = name;
+
+    const eqEl = document.createElement("span");
+    eqEl.className = "eq";
+    eqEl.textContent = "=";
+
+    const valEl = document.createElement("span");
+    valEl.className = "v";
+    valEl.textContent = val;
+
+    row.append(keyEl, eqEl, valEl);
+    return { row, valEl };
 }
 
 export function createRenderer({
@@ -13,7 +26,17 @@ export function createRenderer({
     statusEl,
 }) {
     let previousVariables = {};
+    let previousVarsRef = null;
+    let previousReturnVal = undefined;
+    let previousStack = null;
     let renderedUpTo = -1;
+    let activeInputWrap = null;
+    let activeInputEl = null;
+
+    const varRowMap = new Map();
+    let returnRow = null;
+    let returnValEl = null;
+    let emptyRow = null;
 
     function setStatus(text, statusClass = "") {
         statusEl.textContent = text;
@@ -21,8 +44,10 @@ export function createRenderer({
     }
 
     function clearOutput() {
-        outputEl.innerHTML = "";
+        outputEl.textContent = "";
         renderedUpTo = -1;
+        activeInputWrap = null;
+        activeInputEl = null;
     }
 
     function showFatalError(message) {
@@ -35,77 +60,157 @@ export function createRenderer({
 
     function renderCallStack(stack = []) {
         if (!callStackEl) return;
-        if (!stack.length) {
-            callStackEl.innerHTML = "";
+        if (
+            stack === previousStack ||
+            (previousStack &&
+                previousStack.length === stack.length &&
+                stack.every((name, i) => name === previousStack[i]))
+        ) {
             return;
         }
-        callStackEl.innerHTML = stack
-            .map((name, i) => {
-                const active = i === stack.length - 1 ? " active" : "";
-                return `<span class="stack-frame${active}">${escapeHtml(name)}</span>`;
-            })
-            .join('<span class="stack-sep">›</span>');
+
+        previousStack = stack;
+        if (!stack.length) {
+            callStackEl.textContent = "";
+            return;
+        }
+
+        const frag = document.createDocumentFragment();
+        for (let i = 0; i < stack.length; i++) {
+            if (i > 0) {
+                const sep = document.createElement("span");
+                sep.className = "stack-sep";
+                sep.textContent = "›";
+                frag.appendChild(sep);
+            }
+            const frame = document.createElement("span");
+            frame.className =
+                i === stack.length - 1 ? "stack-frame active" : "stack-frame";
+            frame.textContent = stack[i];
+            frag.appendChild(frame);
+        }
+        callStackEl.replaceChildren(frag);
     }
 
     function renderVariables(vars = {}, returnVal = undefined) {
-        const keys = Object.keys(vars).sort();
-        if (!keys.length && returnVal === undefined) {
-            varsEl.innerHTML = '<div class="empty">— no variables —</div>';
-            previousVariables = {};
+        if (vars === previousVarsRef && returnVal === previousReturnVal) {
             return;
         }
 
-        const hadPrevVars = Object.keys(previousVariables).length > 0;
-
-        const rows = keys.map((k) => {
-            const val = vars[k];
-            const isChanged =
-                previousVariables[k] !== undefined &&
-                previousVariables[k] !== val;
-            const isNew = previousVariables[k] === undefined && hadPrevVars;
-            const animationClass = isChanged
-                ? " changed"
-                : isNew
-                  ? " new-var"
-                  : "";
-
-            return `
-        <div class="var${animationClass}">
-          <span class="k">${escapeHtml(k)}</span>
-          <span class="eq">=</span>
-          <span class="v">${escapeHtml(val)}</span>
-        </div>
-      `;
-        });
-
-        if (returnVal !== undefined) {
-            rows.push(`
-        <div class="var return-val new-var">
-          <span class="k">return</span>
-          <span class="eq">→</span>
-          <span class="v">${escapeHtml(returnVal)}</span>
-        </div>
-      `);
+        const keys = Object.keys(vars).sort();
+        if (!keys.length && returnVal === undefined) {
+            varRowMap.clear();
+            returnRow = null;
+            returnValEl = null;
+            if (!emptyRow) {
+                emptyRow = document.createElement("div");
+                emptyRow.className = "empty";
+                emptyRow.textContent = "— no variables —";
+            }
+            varsEl.replaceChildren(emptyRow);
+            previousVariables = {};
+            previousVarsRef = vars;
+            previousReturnVal = undefined;
+            return;
         }
 
-        varsEl.innerHTML = rows.join("");
+        if (emptyRow) {
+            emptyRow.remove();
+            emptyRow = null;
+        }
+
+        for (const [k, entry] of varRowMap) {
+            if (!Object.prototype.hasOwnProperty.call(vars, k)) {
+                entry.row.remove();
+                varRowMap.delete(k);
+            }
+        }
+
+        const hadPrevVars = Object.keys(previousVariables).length > 0;
+        let expectedNode = varsEl.firstElementChild;
+
+        for (const k of keys) {
+            const val = vars[k];
+            let entry = varRowMap.get(k);
+            if (entry) {
+                if (previousVariables[k] !== val) {
+                    entry.valEl.textContent = val;
+                    entry.row.animate?.(
+                        [
+                            { background: "rgba(78, 201, 176, 0.25)" },
+                            { background: "transparent" },
+                        ],
+                        { duration: 450, easing: "ease-out" },
+                    );
+                }
+            } else {
+                entry = createVarRow(k, val, hadPrevVars);
+                varRowMap.set(k, entry);
+            }
+
+            if (entry.row !== expectedNode) {
+                varsEl.insertBefore(entry.row, expectedNode);
+            } else {
+                expectedNode = expectedNode.nextElementSibling;
+            }
+        }
+
+        if (returnVal !== undefined) {
+            if (!returnRow) {
+                returnRow = document.createElement("div");
+                returnRow.className = "var return-val new-var";
+
+                const keyEl = document.createElement("span");
+                keyEl.className = "k";
+                keyEl.textContent = "return";
+
+                const eqEl = document.createElement("span");
+                eqEl.className = "eq";
+                eqEl.textContent = "→";
+
+                returnValEl = document.createElement("span");
+                returnValEl.className = "v";
+
+                returnRow.append(keyEl, eqEl, returnValEl);
+            }
+            returnValEl.textContent = returnVal;
+            if (returnRow !== expectedNode) {
+                varsEl.insertBefore(returnRow, expectedNode);
+            }
+        } else if (returnRow) {
+            returnRow.remove();
+            returnRow = null;
+            returnValEl = null;
+        }
 
         previousVariables = vars;
+        previousVarsRef = vars;
+        previousReturnVal = returnVal;
     }
 
     function resetVariables() {
         previousVariables = {};
+        previousVarsRef = null;
+        previousReturnVal = undefined;
+        previousStack = null;
+        varRowMap.clear();
+        returnRow = null;
+        returnValEl = null;
+        emptyRow = null;
         renderCallStack([]);
         renderVariables({});
     }
 
     function removeActiveInput() {
-        const existing = document.getElementById("activeInputLine");
-        if (existing) existing.remove();
+        if (activeInputWrap) {
+            activeInputWrap.remove();
+            activeInputWrap = null;
+            activeInputEl = null;
+        }
     }
 
     function getActiveInput() {
-        return document.getElementById("activeConsoleInput");
+        return activeInputEl;
     }
 
     function attachTerminalInput(onSubmit) {
@@ -130,6 +235,9 @@ export function createRenderer({
         wrap.appendChild(hint);
         outputEl.appendChild(wrap);
 
+        activeInputWrap = wrap;
+        activeInputEl = input;
+
         input.addEventListener("input", () => {
             input.style.width =
                 Math.max(60, (input.value.length + 1) * 9) + "px";
@@ -149,9 +257,16 @@ export function createRenderer({
     }
 
     function renderOutputTo(events, targetIndex, animateNew = true) {
-        removeActiveInput();
+        let outputChanged = false;
+        if (activeInputWrap) {
+            removeActiveInput();
+            outputChanged = true;
+        }
 
         if (targetIndex === -1 || renderedUpTo === -1) {
+            if (outputEl.childNodes.length > 0) {
+                outputChanged = true;
+            }
             clearOutput();
         } else if (targetIndex < renderedUpTo) {
             while (
@@ -159,6 +274,7 @@ export function createRenderer({
                 Number(outputEl.lastElementChild.dataset.step) > targetIndex
             ) {
                 outputEl.lastElementChild.remove();
+                outputChanged = true;
             }
         }
 
@@ -190,10 +306,13 @@ export function createRenderer({
         }
         if (frag.childNodes.length) {
             outputEl.appendChild(frag);
+            outputChanged = true;
         }
 
         renderedUpTo = targetIndex;
-        outputWrap.scrollTop = outputWrap.scrollHeight;
+        if (outputChanged) {
+            outputWrap.scrollTop = outputWrap.scrollHeight;
+        }
     }
 
     return {
