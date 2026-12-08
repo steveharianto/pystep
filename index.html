@@ -35,14 +35,8 @@
                     "@codemirror/view": "https://esm.sh/@codemirror/view@6?external=@codemirror/state",
                     "@codemirror/language": "https://esm.sh/@codemirror/language@6?external=@codemirror/state,@codemirror/view",
                     "@codemirror/commands": "https://esm.sh/@codemirror/commands@6?external=@codemirror/state,@codemirror/view,@codemirror/language",
-                    "@codemirror/search": "https://esm.sh/@codemirror/search@6?external=@codemirror/state,@codemirror/view",
-                    "@codemirror/autocomplete": "https://esm.sh/@codemirror/autocomplete@6?external=@codemirror/state,@codemirror/view,@codemirror/language",
-                    "@codemirror/lint": "https://esm.sh/@codemirror/lint@6?external=@codemirror/state,@codemirror/view",
                     "@codemirror/lang-python": "https://esm.sh/@codemirror/lang-python@6?external=@codemirror/state,@codemirror/view,@codemirror/language",
-                    "@codemirror/theme-one-dark": "https://esm.sh/@codemirror/theme-one-dark@6?external=@codemirror/state,@codemirror/view,@codemirror/language",
-                    "@lezer/common": "https://esm.sh/@lezer/common@1",
-                    "@lezer/highlight": "https://esm.sh/@lezer/highlight@1",
-                    "@lezer/lr": "https://esm.sh/@lezer/lr@1"
+                    "@codemirror/theme-one-dark": "https://esm.sh/@codemirror/theme-one-dark@6?external=@codemirror/state,@codemirror/view,@codemirror/language"
                 }
             }
         </script>
@@ -61,7 +55,6 @@
                 --error: #f48771;
                 --hl-bg: rgba(78, 201, 176, 0.14);
                 --hl-bar: #4ec9b0;
-                --hl-glow: rgba(78, 201, 176, 0.4);
                 --var-key: #9cdcfe;
                 --var-val: #ce9178;
             }
@@ -147,6 +140,10 @@
             button#runBtn.running {
                 background: #116854;
                 box-shadow: 0 0 10px rgba(78, 201, 176, 0.25);
+            }
+
+            button#runBtn.running:hover:not(:disabled) {
+                background: #147a63;
             }
 
             .spacer {
@@ -380,12 +377,7 @@
                 min-height: 100%;
             }
 
-            #output span.out-chunk {
-                display: inline;
-            }
-
             #output span.out-chunk.animate-in {
-                display: inline;
                 animation: outputFade 0.18s ease-out forwards;
             }
 
@@ -598,7 +590,7 @@
             <button id="resetBtn" class="secondary" disabled>↺ Reset</button>
             <div class="spacer"></div>
             <div class="delay-wrap">
-                <span>Delay</span>
+                <label for="delay">Delay</label>
                 <input
                     type="range"
                     id="delay"
@@ -627,7 +619,7 @@
 
         <div id="loader">
             <div class="spinner"></div>
-            <div id="loaderMsg">Loading Python runtime…</div>
+            <div>Loading Python runtime…</div>
         </div>
 
         <script src="https://cdn.jsdelivr.net/pyodide/v0.26.2/full/pyodide.js"></script>
@@ -686,21 +678,24 @@ import sys, json, traceback, builtins
 
 USER_FILE = "<user>"
 
-class NeedInputSignal(Exception):
-    def __init__(self, prompt):
-        self.prompt = prompt
+class NeedInputSignal(BaseException):
+    pass
+
+class _StepLimitExceeded(BaseException):
+    pass
 
 def _pystep_record(source, step_limit, inputs_json):
     user_inputs = json.loads(inputs_json)
     input_idx = 0
     events = []
-    depth = 0
     step = 0
     current_event = None
+    current_frame = None
+    waiting_for_input = False
+    limit_hit = False
 
     class Capture:
-        def __init__(self, is_err):
-            self.is_err = is_err
+        def __init__(self):
             self.buf = ""
         def write(self, text):
             if text:
@@ -713,8 +708,8 @@ def _pystep_record(source, step_limit, inputs_json):
             self.buf = ""
             return t
 
-    stdout_cap = Capture(False)
-    stderr_cap = Capture(True)
+    stdout_cap = Capture()
+    stderr_cap = Capture()
 
     def snapshot(locals_):
         out = {}
@@ -730,8 +725,26 @@ def _pystep_record(source, step_limit, inputs_json):
             out[k] = r
         return out
 
+    def flush_current(waiting_input=False):
+        nonlocal current_event, current_frame
+        if current_event is None:
+            return
+        if current_frame is not None:
+            current_event["locals"] = snapshot(current_frame.f_locals)
+        out_t = stdout_cap.pop()
+        err_t = stderr_cap.pop()
+        if out_t:
+            current_event["out"] += out_t
+        if err_t:
+            current_event["err"] += err_t
+        if waiting_input:
+            current_event["waiting_input"] = True
+        events.append(current_event)
+        current_event = None
+        current_frame = None
+
     def custom_input(prompt_msg=""):
-        nonlocal input_idx
+        nonlocal input_idx, waiting_for_input
         prompt_str = str(prompt_msg) if prompt_msg is not None else ""
         if prompt_str:
             stdout_cap.write(prompt_str)
@@ -741,53 +754,52 @@ def _pystep_record(source, step_limit, inputs_json):
             input_idx += 1
             stdout_cap.write(val + "\\n")
             return val
-        else:
-            raise NeedInputSignal(prompt_str)
+        waiting_for_input = True
+        raise NeedInputSignal()
 
     class StdinCapture:
-        def readline(self):
-            return custom_input("")
-        def read(self, *args):
+        def readline(self, size=-1):
+            res = custom_input("") + "\\n"
+            if size is not None and size >= 0:
+                return res[:size]
+            return res
+        def read(self, size=-1):
+            return self.readline(size)
+        def __iter__(self):
+            return self
+        def __next__(self):
             return self.readline()
 
     def global_trace(frame, event, arg):
-        nonlocal depth
         if frame.f_code.co_filename != USER_FILE:
             return None
         if event == "call":
-            depth += 1
             return local_trace
         return None
 
     def local_trace(frame, event, arg):
-        nonlocal depth, step, current_event
+        nonlocal step, current_event, current_frame, limit_hit
+        if waiting_for_input or limit_hit:
+            return None
 
         if event == "line":
-            if current_event is not None:
-                current_event["locals"] = snapshot(frame.f_locals)
-                out_t = stdout_cap.pop()
-                err_t = stderr_cap.pop()
-                if out_t:
-                    current_event["out"] += out_t
-                if err_t:
-                    current_event["err"] = True
-                    current_event["out"] += err_t
-                events.append(current_event)
-
+            flush_current()
             step += 1
             if step > step_limit:
-                raise Exception("__STEP_LIMIT_EXCEEDED__")
+                limit_hit = True
+                raise _StepLimitExceeded()
 
+            current_frame = frame
             current_event = {
                 "line": frame.f_lineno,
-                "depth": depth,
-                "out": stdout_cap.pop(),
-                "err": False,
-                "locals": snapshot(frame.f_locals),
+                "out": "",
+                "err": "",
+                "locals": {},
                 "waiting_input": False
             }
         elif event == "return":
-            depth -= 1
+            if current_frame is frame:
+                flush_current()
         return local_trace
 
     old_out, old_err = sys.stdout, sys.stderr
@@ -803,8 +815,10 @@ def _pystep_record(source, step_limit, inputs_json):
             code = compile(source, USER_FILE, "exec")
         except SyntaxError as e:
             events.append({
-                "line": e.lineno or 0, "depth": 0,
-                "out": "SyntaxError: %s\\n" % e.msg, "err": True, "locals": {},
+                "line": e.lineno or 0,
+                "out": "",
+                "err": "SyntaxError: %s\\n" % e.msg,
+                "locals": {},
                 "waiting_input": False
             })
             return json.dumps(events)
@@ -813,37 +827,43 @@ def _pystep_record(source, step_limit, inputs_json):
         sys.settrace(global_trace)
         try:
             exec(code, g)
-            if current_event is not None:
-                current_event["locals"] = snapshot(g)
-                current_event["out"] += stdout_cap.pop()
-                events.append(current_event)
-                current_event = None
+            flush_current()
         finally:
             sys.settrace(None)
 
-    except NeedInputSignal as sig:
-        if current_event is not None:
-            current_event["out"] += stdout_cap.pop()
-            current_event["waiting_input"] = True
-            current_event["prompt"] = sig.prompt
-            events.append(current_event)
-            current_event = None
+    except NeedInputSignal:
+        flush_current(waiting_input=True)
+    except _StepLimitExceeded:
+        flush_current()
+        events.append({
+            "line": 0,
+            "out": "",
+            "err": "\\n[step limit reached: %d]\\n" % step_limit,
+            "locals": events[-1]["locals"] if events else {},
+            "waiting_input": False
+        })
     except Exception as e:
-        if str(e) == "__STEP_LIMIT_EXCEEDED__":
-            events.append({
-                "line": 0, "depth": 0,
-                "out": "\\n[step limit reached: %d]\\n" % step_limit,
-                "err": True, "locals": {}, "waiting_input": False
-            })
-        else:
-            tb = e.__traceback__
-            while tb and tb.tb_frame.f_code.co_filename != USER_FILE:
-                tb = tb.tb_next
-            formatted = "".join(traceback.format_exception(type(e), e, tb))
-            events.append({
-                "line": 0, "depth": 0,
-                "out": formatted, "err": True, "locals": {}, "waiting_input": False
-            })
+        flush_current()
+        tb = e.__traceback__
+        while tb and tb.tb_frame.f_code.co_filename != USER_FILE:
+            tb = tb.tb_next
+        last_user_tb = tb
+        cur_tb = tb
+        while cur_tb:
+            if cur_tb.tb_frame.f_code.co_filename == USER_FILE:
+                last_user_tb = cur_tb
+            cur_tb = cur_tb.tb_next
+        err_line = last_user_tb.tb_lineno if last_user_tb else 0
+        formatted = "".join(traceback.format_exception(type(e), e, tb))
+        leftover_out = stdout_cap.pop()
+        leftover_err = stderr_cap.pop()
+        events.append({
+            "line": err_line,
+            "out": leftover_out,
+            "err": leftover_err + formatted,
+            "locals": events[-1]["locals"] if events else {},
+            "waiting_input": False
+        })
     finally:
         sys.stdout, sys.stderr = old_out, old_err
         sys.stdin = old_in
@@ -867,6 +887,7 @@ def _pystep_record(source, step_limit, inputs_json):
 
             const state = {
                 pyodide: null,
+                recordFn: null,
                 events: [],
                 current: -1,
                 renderedUpTo: -1,
@@ -881,14 +902,15 @@ def _pystep_record(source, step_limit, inputs_json):
             let previousVariables = {};
             let hasActiveHighlightPosition = false;
             let wasPlayingBeforeInput = false;
+            let saveCodeTimer = null;
+            let stepIndicatorRaf = 0;
+            let resizeRaf = 0;
 
             const storage = {
                 loadCode: () => {
                     try {
-                        const val =
-                            localStorage.getItem(STORAGE_KEY) ||
-                            localStorage.getItem("pyrunner.code.v2");
-                        return val === null ? DEFAULT_CODE : val;
+                        const val = localStorage.getItem(STORAGE_KEY);
+                        return val ?? DEFAULT_CODE;
                     } catch {
                         return DEFAULT_CODE;
                     }
@@ -900,10 +922,12 @@ def _pystep_record(source, step_limit, inputs_json):
                 },
                 loadDelay: () => {
                     try {
-                        const val =
-                            localStorage.getItem(DELAY_KEY) ||
-                            localStorage.getItem("pyrunner.delay.v2");
-                        return val === null ? 300 : Number(val);
+                        const val = localStorage.getItem(DELAY_KEY);
+                        if (val === null) return 300;
+                        const n = Number(val);
+                        return Number.isFinite(n)
+                            ? Math.min(1500, Math.max(0, n))
+                            : 300;
                     } catch {
                         return 300;
                     }
@@ -935,7 +959,12 @@ def _pystep_record(source, step_limit, inputs_json):
                         ]),
                         EditorView.updateListener.of((update) => {
                             if (update.docChanged) {
-                                storage.saveCode(update.state.doc.toString());
+                                const docStr = update.state.doc.toString();
+                                clearTimeout(saveCodeTimer);
+                                saveCodeTimer = setTimeout(
+                                    () => storage.saveCode(docStr),
+                                    250,
+                                );
                                 state.providedInputs = [];
                                 state.recordedInputsKey = null;
                                 wasPlayingBeforeInput = false;
@@ -962,111 +991,152 @@ def _pystep_record(source, step_limit, inputs_json):
                 return editorView.state.doc.toString();
             }
 
-            function setStepLine(lineNumber) {
+            function setStepLine(
+                lineNumber,
+                { pulse = true, scroll = true } = {},
+            ) {
+                cancelAnimationFrame(stepIndicatorRaf);
+                stepIndicatorRaf = 0;
+
                 if (lineNumber < 1 || lineNumber > editorView.state.doc.lines) {
                     stepIndicator.style.opacity = "0";
                     hasActiveHighlightPosition = false;
                     return;
                 }
 
-                const targetLine = editorView.state.doc.line(lineNumber);
+                const initialLine = editorView.state.doc.line(lineNumber);
 
-                editorView.dispatch({
-                    effects: EditorView.scrollIntoView(targetLine.from, {
-                        y: "nearest",
-                    }),
-                });
+                if (scroll) {
+                    editorView.dispatch({
+                        effects: EditorView.scrollIntoView(initialLine.from, {
+                            y: "nearest",
+                        }),
+                    });
+                }
 
-                const scroller = editorView.scrollDOM;
-                const scrollerRect = scroller.getBoundingClientRect();
-                const gutters = scroller.querySelector(".cm-gutters");
-                const guttersRect = gutters
-                    ? gutters.getBoundingClientRect()
-                    : null;
+                stepIndicatorRaf = requestAnimationFrame(() => {
+                    stepIndicatorRaf = 0;
+                    if (
+                        lineNumber < 1 ||
+                        lineNumber > editorView.state.doc.lines
+                    ) {
+                        stepIndicator.style.opacity = "0";
+                        hasActiveHighlightPosition = false;
+                        return;
+                    }
 
-                let lineEl = null;
-                try {
-                    const dom = editorView.domAtPos(targetLine.from);
-                    const node =
-                        dom.node.nodeType === 1
-                            ? dom.node
-                            : dom.node.parentElement;
-                    lineEl = node?.closest(".cm-line");
-                } catch {}
+                    const targetLine = editorView.state.doc.line(lineNumber);
+                    const scroller = editorView.scrollDOM;
+                    const scrollerRect = scroller.getBoundingClientRect();
+                    const gutters = scroller.querySelector(".cm-gutters");
+                    const guttersRect = gutters
+                        ? gutters.getBoundingClientRect()
+                        : null;
 
-                let top, height;
-                if (lineEl) {
-                    const lineRect = lineEl.getBoundingClientRect();
-                    top = lineRect.top - scrollerRect.top + scroller.scrollTop;
-                    height = lineRect.height;
-                } else {
-                    const coords = editorView.coordsAtPos(targetLine.from);
-                    if (coords) {
+                    let lineEl = null;
+                    try {
+                        const dom = editorView.domAtPos(targetLine.from);
+                        const node =
+                            dom.node.nodeType === 1
+                                ? dom.node
+                                : dom.node.parentElement;
+                        lineEl = node?.closest(".cm-line");
+                    } catch {}
+
+                    let top, height;
+                    if (lineEl) {
+                        const lineRect = lineEl.getBoundingClientRect();
                         top =
-                            coords.top - scrollerRect.top + scroller.scrollTop;
-                        height = coords.bottom - coords.top;
+                            lineRect.top -
+                            scrollerRect.top +
+                            scroller.scrollTop;
+                        height = lineRect.height;
                     } else {
-                        const block = editorView.lineBlockAt(targetLine.from);
-                        const contentTop = editorView.contentDOM.offsetTop || 8;
-                        top = block.top + contentTop;
-                        height = block.height;
+                        const coords = editorView.coordsAtPos(targetLine.from);
+                        if (coords) {
+                            top =
+                                coords.top -
+                                scrollerRect.top +
+                                scroller.scrollTop;
+                            height = coords.bottom - coords.top;
+                        } else {
+                            const block = editorView.lineBlockAt(
+                                targetLine.from,
+                            );
+                            const contentTop =
+                                editorView.contentDOM.offsetTop || 8;
+                            top = block.top + contentTop;
+                            height = block.height;
+                        }
                     }
-                }
 
-                const baseLeft = guttersRect
-                    ? Math.round(
-                          guttersRect.right -
-                              scrollerRect.left +
-                              scroller.scrollLeft,
-                      )
-                    : 0;
+                    const baseLeft = guttersRect
+                        ? Math.round(
+                              guttersRect.right -
+                                  scrollerRect.left +
+                                  scroller.scrollLeft,
+                          )
+                        : 0;
 
-                const lineText = targetLine.text;
-                const indentMatch = lineText.match(/^\s*/);
-                const indentCount = indentMatch ? indentMatch[0].length : 0;
+                    const lineText = targetLine.text;
+                    const indentMatch = lineText.match(/^\s*/);
+                    const indentCount = indentMatch ? indentMatch[0].length : 0;
 
-                let left = baseLeft;
-                if (indentCount > 0) {
-                    const indentPos = targetLine.from + indentCount;
-                    const indentCoords = editorView.coordsAtPos(indentPos);
-                    if (indentCoords) {
-                        const charLeft = Math.round(
-                            indentCoords.left -
-                                scrollerRect.left +
-                                scroller.scrollLeft,
-                        );
-                        left = Math.max(baseLeft, charLeft - 6);
+                    let left = baseLeft;
+                    if (indentCount > 0) {
+                        const indentPos = targetLine.from + indentCount;
+                        const indentCoords = editorView.coordsAtPos(indentPos);
+                        if (indentCoords) {
+                            const charLeft = Math.round(
+                                indentCoords.left -
+                                    scrollerRect.left +
+                                    scroller.scrollLeft,
+                            );
+                            left = Math.max(baseLeft, charLeft - 6);
+                        } else {
+                            const charWidth =
+                                editorView.defaultCharacterWidth || 8.1;
+                            left = Math.round(
+                                baseLeft + indentCount * charWidth,
+                            );
+                        }
+                        stepIndicator.classList.add("indented");
                     } else {
-                        const charWidth =
-                            editorView.defaultCharacterWidth || 8.1;
-                        left = Math.round(baseLeft + indentCount * charWidth);
+                        stepIndicator.classList.remove("indented");
                     }
-                    stepIndicator.classList.add("indented");
-                } else {
-                    stepIndicator.classList.remove("indented");
-                }
 
-                const currentDelay = Number(delayInput.value);
-                const duration =
-                    !state.playing && !hasActiveHighlightPosition
-                        ? 0
-                        : currentDelay === 0
-                          ? 0
-                          : Math.min(240, Math.max(60, currentDelay * 0.65));
+                    const currentDelay = Number(delayInput.value);
+                    const duration =
+                        !state.playing && !hasActiveHighlightPosition
+                            ? 0
+                            : currentDelay === 0
+                              ? 0
+                              : Math.min(
+                                    240,
+                                    Math.max(60, currentDelay * 0.65),
+                                );
 
-                stepIndicator.style.setProperty(
-                    "--slide-duration",
-                    `${duration}ms`,
-                );
-                stepIndicator.style.transform = `translate3d(${left}px, ${Math.round(top)}px, 0)`;
-                stepIndicator.style.height = `${Math.round(height)}px`;
-                stepIndicator.style.width = `calc(100% - ${left}px)`;
-                stepIndicator.style.opacity = "1";
-                hasActiveHighlightPosition = true;
+                    const contentWidth = Math.max(
+                        scroller.clientWidth,
+                        scroller.scrollWidth,
+                    );
 
-                stepIndicator.classList.remove("pulse");
-                void stepIndicator.offsetWidth;
-                stepIndicator.classList.add("pulse");
+                    stepIndicator.style.setProperty(
+                        "--slide-duration",
+                        `${duration}ms`,
+                    );
+                    stepIndicator.style.transform = `translate3d(${left}px, ${Math.round(top)}px, 0)`;
+                    stepIndicator.style.height = `${Math.round(height)}px`;
+                    stepIndicator.style.width = `${Math.max(0, Math.round(contentWidth - left))}px`;
+                    stepIndicator.style.opacity = "1";
+                    hasActiveHighlightPosition = true;
+
+                    stepIndicator.classList.remove("pulse");
+                    if (pulse) {
+                        void stepIndicator.offsetWidth;
+                        stepIndicator.classList.add("pulse");
+                    }
+                });
             }
 
             function escapeHtml(str) {
@@ -1103,11 +1173,12 @@ def _pystep_record(source, step_limit, inputs_json):
                 state.playing = isPlaying;
                 runBtn.textContent = isPlaying ? "⏸ Pause" : "▶ Run";
                 runBtn.classList.toggle("running", isPlaying);
-                runBtn.classList.toggle("secondary", isPlaying);
                 updateButtons();
             }
 
             function invalidateRecording() {
+                state.playToken++;
+                if (state.playing) setPlaying(false);
                 if (state.recordedCode === null) return;
                 state.events = [];
                 state.recordedCode = null;
@@ -1133,6 +1204,8 @@ def _pystep_record(source, step_limit, inputs_json):
                     return;
                 }
 
+                const hadPrevVars = Object.keys(previousVariables).length > 0;
+
                 varsEl.innerHTML = keys
                     .map((k) => {
                         const val = vars[k];
@@ -1140,8 +1213,7 @@ def _pystep_record(source, step_limit, inputs_json):
                             previousVariables[k] !== undefined &&
                             previousVariables[k] !== val;
                         const isNew =
-                            previousVariables[k] === undefined &&
-                            Object.keys(previousVariables).length > 0;
+                            previousVariables[k] === undefined && hadPrevVars;
                         const animationClass = isChanged
                             ? " changed"
                             : isNew
@@ -1158,7 +1230,7 @@ def _pystep_record(source, step_limit, inputs_json):
                     })
                     .join("");
 
-                previousVariables = { ...vars };
+                previousVariables = vars;
             }
 
             function attachTerminalInput() {
@@ -1203,6 +1275,8 @@ def _pystep_record(source, step_limit, inputs_json):
             }
 
             async function handleInputSubmit(val) {
+                const token = state.playToken;
+                const codeAtSubmit = getCode();
                 state.providedInputs.push(val);
 
                 const shouldResume = wasPlayingBeforeInput;
@@ -1210,13 +1284,27 @@ def _pystep_record(source, step_limit, inputs_json):
 
                 const stepBefore = state.current;
 
-                await ensureRecorded(true);
+                const ok = await ensureRecorded(true);
+                if (
+                    !ok ||
+                    token !== state.playToken ||
+                    getCode() !== codeAtSubmit
+                ) {
+                    return;
+                }
 
-                state.renderedUpTo = -1;
-                renderTo(stepBefore, false);
+                const targetStep = Math.min(stepBefore, state.events.length - 1);
+                clearOutput();
+                renderTo(targetStep, false);
 
                 if (shouldResume) {
                     await sleep(Math.min(Number(delayInput.value) || 200, 200));
+                    if (
+                        token !== state.playToken ||
+                        getCode() !== codeAtSubmit
+                    ) {
+                        return;
+                    }
                     play();
                 }
             }
@@ -1224,33 +1312,51 @@ def _pystep_record(source, step_limit, inputs_json):
             function renderTo(targetIndex, animateNew = true) {
                 if (targetIndex < -1) targetIndex = -1;
 
-                if (
-                    targetIndex < state.renderedUpTo ||
-                    state.renderedUpTo === -1
-                ) {
-                    clearOutput();
-                }
-
                 const existingInput =
                     document.getElementById("activeInputLine");
                 if (existingInput) existingInput.remove();
 
+                if (targetIndex === -1 || state.renderedUpTo === -1) {
+                    clearOutput();
+                } else if (targetIndex < state.renderedUpTo) {
+                    while (
+                        outputEl.lastElementChild &&
+                        Number(outputEl.lastElementChild.dataset.step) >
+                            targetIndex
+                    ) {
+                        outputEl.lastElementChild.remove();
+                    }
+                }
+
+                const frag = document.createDocumentFragment();
                 for (
                     let i = state.renderedUpTo + 1;
                     i <= targetIndex && i < state.events.length;
                     i++
                 ) {
                     const ev = state.events[i];
-                    if (!ev?.out) continue;
+                    if (!ev) continue;
 
-                    const span = document.createElement("span");
-                    span.className = "out-chunk";
-                    if (animateNew && i === targetIndex) {
-                        span.className += " animate-in";
+                    const anim =
+                        animateNew && i === targetIndex ? " animate-in" : "";
+
+                    if (ev.out) {
+                        const span = document.createElement("span");
+                        span.className = "out-chunk" + anim;
+                        span.dataset.step = String(i);
+                        span.textContent = ev.out;
+                        frag.appendChild(span);
                     }
-                    if (ev.err) span.className += " err";
-                    span.textContent = ev.out;
-                    outputEl.appendChild(span);
+                    if (ev.err) {
+                        const span = document.createElement("span");
+                        span.className = "out-chunk err" + anim;
+                        span.dataset.step = String(i);
+                        span.textContent = ev.err;
+                        frag.appendChild(span);
+                    }
+                }
+                if (frag.childNodes.length) {
+                    outputEl.appendChild(frag);
                 }
 
                 state.renderedUpTo = targetIndex;
@@ -1285,50 +1391,42 @@ def _pystep_record(source, step_limit, inputs_json):
                 updateButtons();
             }
 
-            function advanceOne() {
-                if (state.current >= state.events.length - 1) return false;
-                renderTo(state.current + 1, true);
-                return true;
-            }
-
-            function stepBackOne() {
-                if (state.current <= -1) return false;
-                renderTo(state.current - 1, false);
-                return true;
-            }
-
             async function play() {
                 if (state.playing || !state.events.length) return;
-                if (state.current >= state.events.length - 1) doReset();
 
                 const token = ++state.playToken;
                 setPlaying(true);
-
-                const delay = Number(delayInput.value);
-
-                if (delay <= 0) {
-                    while (
-                        state.playing &&
-                        token === state.playToken &&
-                        state.current < state.events.length - 1
-                    ) {
-                        advanceOne();
-                        if (state.events[state.current]?.waiting_input) {
-                            wasPlayingBeforeInput = true;
-                            setPlaying(false);
-                            return;
-                        }
-                    }
-                    if (token === state.playToken) setPlaying(false);
-                    return;
-                }
 
                 while (
                     state.playing &&
                     token === state.playToken &&
                     state.current < state.events.length - 1
                 ) {
-                    advanceOne();
+                    const delay = Number(delayInput.value);
+
+                    if (delay <= 0) {
+                        let target = state.events.length - 1;
+                        for (
+                            let i = state.current + 1;
+                            i < state.events.length;
+                            i++
+                        ) {
+                            if (state.events[i]?.waiting_input) {
+                                target = i;
+                                break;
+                            }
+                        }
+                        renderTo(target, false);
+                        if (!state.playing || token !== state.playToken) break;
+                        if (state.events[state.current]?.waiting_input) {
+                            wasPlayingBeforeInput = true;
+                            setPlaying(false);
+                            return;
+                        }
+                        break;
+                    }
+
+                    renderTo(state.current + 1, true);
                     if (!state.playing || token !== state.playToken) break;
 
                     if (state.events[state.current]?.waiting_input) {
@@ -1352,37 +1450,37 @@ def _pystep_record(source, step_limit, inputs_json):
                 state.playToken++;
                 setPlaying(false);
                 wasPlayingBeforeInput = false;
-                state.current = -1;
-                state.providedInputs = [];
+                state.events = [];
+                state.recordedCode = null;
                 state.recordedInputsKey = null;
+                state.providedInputs = [];
+                state.current = -1;
+                state.renderedUpTo = -1;
                 clearOutput();
                 setStepLine(-1);
                 previousVariables = {};
                 renderVariables({});
-                setStatus(
-                    state.events.length
-                        ? `${state.events.length} steps`
-                        : "Ready",
-                    "ready",
-                );
+                setStatus("Ready", "ready");
                 updateButtons();
             }
 
             async function ensureRecorded(force = false) {
-                if (!state.pyodide) return false;
+                if (!state.pyodide || !state.recordFn) return false;
 
                 const code = getCode();
+                const isCodeChange = state.recordedCode !== code;
+                if (isCodeChange) {
+                    state.providedInputs = [];
+                }
                 const inputsKey = JSON.stringify(state.providedInputs);
 
                 if (
                     !force &&
-                    state.recordedCode === code &&
+                    !isCodeChange &&
                     state.recordedInputsKey === inputsKey
                 ) {
                     return true;
                 }
-
-                const isCodeChange = state.recordedCode !== code;
 
                 state.busy = true;
                 updateButtons();
@@ -1397,16 +1495,9 @@ def _pystep_record(source, step_limit, inputs_json):
                         setStepLine(-1);
                         previousVariables = {};
                         renderVariables({});
-                        state.providedInputs = [];
                     }
 
-                    state.pyodide.globals.set("_pystep_src", code);
-                    state.pyodide.globals.set("_pystep_limit", STEP_LIMIT);
-                    state.pyodide.globals.set("_pystep_inputs", inputsKey);
-
-                    const json = state.pyodide.runPython(
-                        "_pystep_record(_pystep_src, _pystep_limit, _pystep_inputs)",
-                    );
+                    const json = state.recordFn(code, STEP_LIMIT, inputsKey);
 
                     state.events = JSON.parse(json);
                     state.recordedCode = code;
@@ -1454,6 +1545,13 @@ def _pystep_record(source, step_limit, inputs_json):
                     return;
                 }
 
+                if (
+                    state.events.length > 0 &&
+                    state.current >= state.events.length - 1
+                ) {
+                    doReset();
+                }
+
                 if (await ensureRecorded()) play();
             });
 
@@ -1469,14 +1567,13 @@ def _pystep_record(source, step_limit, inputs_json):
 
                 if (!(await ensureRecorded())) return;
                 if (state.current >= state.events.length - 1) return;
-                advanceOne();
+                renderTo(state.current + 1, true);
             });
 
-            stepBackBtn.addEventListener("click", async () => {
+            stepBackBtn.addEventListener("click", () => {
                 if (state.busy || state.playing) return;
-                if (!(await ensureRecorded())) return;
                 if (state.current <= -1) return;
-                stepBackOne();
+                renderTo(state.current - 1, false);
             });
 
             resetBtn.addEventListener("click", () => {
@@ -1490,20 +1587,31 @@ def _pystep_record(source, step_limit, inputs_json):
             });
 
             outputWrap.addEventListener("click", () => {
+                if (window.getSelection()?.toString()) return;
                 const activeInput =
                     document.getElementById("activeConsoleInput");
                 if (activeInput) activeInput.focus();
             });
 
             window.addEventListener("resize", () => {
-                if (state.current >= 0 && state.events[state.current]) {
-                    setStepLine(state.events[state.current].line);
-                }
+                if (resizeRaf) return;
+                resizeRaf = requestAnimationFrame(() => {
+                    resizeRaf = 0;
+                    if (state.current >= 0 && state.events[state.current]) {
+                        setStepLine(state.events[state.current].line, {
+                            pulse: false,
+                            scroll: false,
+                        });
+                    }
+                });
             });
 
             document.fonts?.ready?.then(() => {
                 if (state.current >= 0 && state.events[state.current]) {
-                    setStepLine(state.events[state.current].line);
+                    setStepLine(state.events[state.current].line, {
+                        pulse: false,
+                        scroll: false,
+                    });
                 }
             });
 
@@ -1533,6 +1641,8 @@ def _pystep_record(source, step_limit, inputs_json):
 
                 try {
                     state.pyodide.runPython(RECORDER_DEFS);
+                    state.recordFn =
+                        state.pyodide.globals.get("_pystep_record");
                 } catch (err) {
                     setStatus("Init error", "error");
                     loader.innerHTML =
